@@ -117,6 +117,19 @@ with `docker compose cp`. It is applied on the next start, or right away with
 `docker compose exec crm alembic upgrade head`. Use `tracking` instead of `crm` for the
 other app.
 
+## Code style
+
+Python code follows [PEP 8](https://peps.python.org/pep-0008/): 4-space indents,
+88-character lines, sorted imports. Editor settings are in `.editorconfig` (most editors
+read it automatically; VS Code needs the EditorConfig extension). Formatting and linting
+use [Ruff](https://docs.astral.sh/ruff/), configured in `ruff.toml`:
+
+```bash
+pip install ruff
+ruff format .     # format
+ruff check .      # lint (add --fix to auto-fix)
+```
+
 ## pgAdmin
 
 Open http://localhost:5050. pgAdmin's own login is turned off (desktop mode), so only

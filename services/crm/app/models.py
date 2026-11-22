@@ -22,13 +22,13 @@ from .db import Base, TimestampMixin
 CENTS = Decimal("0.01")
 
 
-class ContactKind(str, enum.Enum):
+class ContactKind(enum.StrEnum):
     phone = "phone"
     email = "email"
     other = "other"
 
 
-class QuoteStatus(str, enum.Enum):
+class QuoteStatus(enum.StrEnum):
     draft = "draft"
     sent = "sent"
     accepted = "accepted"
@@ -37,7 +37,8 @@ class QuoteStatus(str, enum.Enum):
 
 
 def _enum_column(enum_cls: type[enum.Enum], name: str) -> Enum:
-    # Stored as VARCHAR + CHECK constraint, which is easier to migrate than a native PG enum.
+    # Stored as VARCHAR + CHECK constraint, which is easier to migrate
+    # than a native Postgres enum.
     return Enum(
         enum_cls,
         name=name,
@@ -89,7 +90,9 @@ class CustomerContact(TimestampMixin, Base):
     kind: Mapped[ContactKind] = mapped_column(_enum_column(ContactKind, "contact_kind"))
     value: Mapped[str] = mapped_column(String(255))
     label: Mapped[str | None] = mapped_column(String(50))
-    is_primary: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
+    is_primary: Mapped[bool] = mapped_column(
+        Boolean, server_default=false(), default=False
+    )
 
     customer: Mapped[Customer] = relationship(back_populates="contacts")
 

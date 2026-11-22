@@ -11,7 +11,8 @@ log = logging.getLogger(__name__)
 
 client = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
 
-# Only overwrite the cached position if the new ping is newer (pings can arrive out of order).
+# Only overwrite the cached position if the new ping is newer
+# (pings can arrive out of order).
 _SET_IF_NEWER = client.register_script(
     """
     local current = redis.call('GET', KEYS[1])
@@ -34,16 +35,22 @@ def _key(vehicle_id: int) -> str:
 def set_latest(vehicle_id: int, ping: dict, recorded_at: datetime) -> None:
     ts = int(recorded_at.timestamp() * 1_000_000)  # microseconds since epoch
     try:
-        _SET_IF_NEWER(keys=[_key(vehicle_id)], args=[json.dumps({**ping, "_ts": ts}), ts])
+        _SET_IF_NEWER(
+            keys=[_key(vehicle_id)], args=[json.dumps({**ping, "_ts": ts}), ts]
+        )
     except redis.RedisError:
-        log.warning("Could not cache location for vehicle %s", vehicle_id, exc_info=True)
+        log.warning(
+            "Could not cache location for vehicle %s", vehicle_id, exc_info=True
+        )
 
 
 def get_latest(vehicle_id: int) -> dict | None:
     try:
         raw = client.get(_key(vehicle_id))
     except redis.RedisError:
-        log.warning("Could not read cached location for vehicle %s", vehicle_id, exc_info=True)
+        log.warning(
+            "Could not read cached location for vehicle %s", vehicle_id, exc_info=True
+        )
         return None
     if not raw:
         return None

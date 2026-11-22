@@ -40,10 +40,12 @@ def create_trip(data: TripCreate, db: Session = Depends(get_db)):
 
     try:
         quote = crm_client.get_quote(data.quote_id)
-    except crm_client.CRMUnavailable as exc:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc))
+    except crm_client.CRMUnavailableError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     if quote is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Quote not found in CRM")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Quote not found in CRM"
+        )
     if quote["status"] != "accepted":
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -94,11 +96,11 @@ def start_trip(trip_id: int, db: Session = Depends(get_db)):
     trip.started_at = datetime.now(UTC)
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Vehicle is already en route on another trip"
-        )
+        ) from exc
     db.refresh(trip)
     return trip
 

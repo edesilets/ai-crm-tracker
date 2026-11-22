@@ -50,7 +50,8 @@ class PingIn(BaseModel):
     speed_kph: Annotated[float | None, Field(default=None, ge=0)]
     heading_deg: Annotated[float | None, Field(default=None, ge=0, lt=360)]
     recorded_at: datetime | None = Field(
-        default=None, description="Device time (ISO 8601 with timezone). Defaults to now."
+        default=None,
+        description="Device time (ISO 8601 with timezone). Defaults to now.",
     )
 
     @field_validator("recorded_at")
@@ -59,7 +60,9 @@ class PingIn(BaseModel):
         if v is None:
             return None
         if v.tzinfo is None:
-            raise ValueError("recorded_at must include a timezone, e.g. 2026-01-01T12:00:00Z")
+            raise ValueError(
+                "recorded_at must include a timezone, e.g. 2026-01-01T12:00:00Z"
+            )
         return v.astimezone(UTC)
 
 

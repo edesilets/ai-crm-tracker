@@ -24,7 +24,11 @@ class PatchModel(BaseModel):
 
     @model_validator(mode="after")
     def _reject_nulls(self):
-        bad = [f for f in self.NOT_NULL if f in self.model_fields_set and getattr(self, f) is None]
+        bad = [
+            f
+            for f in self.NOT_NULL
+            if f in self.model_fields_set and getattr(self, f) is None
+        ]
         if bad:
             raise ValueError(f"these fields cannot be null: {', '.join(bad)}")
         return self

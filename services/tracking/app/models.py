@@ -20,7 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base, TimestampMixin
 
 
-class TripStatus(str, enum.Enum):
+class TripStatus(enum.StrEnum):
     planned = "planned"
     en_route = "en_route"
     arrived = "arrived"
@@ -33,7 +33,9 @@ class Vehicle(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     license_plate: Mapped[str | None] = mapped_column(String(20), unique=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, server_default=true(), default=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, server_default=true(), default=True
+    )
 
     trips: Mapped[list["Trip"]] = relationship(back_populates="vehicle")
 
@@ -91,7 +93,9 @@ class LocationPing(Base):
     __table_args__ = (
         CheckConstraint("latitude BETWEEN -90 AND 90", name="latitude_range"),
         CheckConstraint("longitude BETWEEN -180 AND 180", name="longitude_range"),
-        CheckConstraint("speed_kph IS NULL OR speed_kph >= 0", name="speed_not_negative"),
+        CheckConstraint(
+            "speed_kph IS NULL OR speed_kph >= 0", name="speed_not_negative"
+        ),
         CheckConstraint(
             "heading_deg IS NULL OR (heading_deg >= 0 AND heading_deg < 360)",
             name="heading_range",
@@ -100,7 +104,9 @@ class LocationPing(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"))
+    vehicle_id: Mapped[int] = mapped_column(
+        ForeignKey("vehicles.id", ondelete="CASCADE")
+    )
     trip_id: Mapped[int | None] = mapped_column(
         ForeignKey("trips.id", ondelete="SET NULL"), index=True
     )

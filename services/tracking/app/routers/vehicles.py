@@ -23,9 +23,11 @@ def get_vehicle(db: Session, vehicle_id: int) -> Vehicle:
 def _commit_vehicle(db: Session) -> None:
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "License plate already in use")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "License plate already in use"
+        ) from exc
 
 
 @router.get("", response_model=list[VehicleOut])
@@ -61,7 +63,9 @@ def update_vehicle(vehicle_id: int, data: VehicleUpdate, db: Session = Depends(g
 
 
 @router.post(
-    "/{vehicle_id}/locations", response_model=PingOut, status_code=status.HTTP_201_CREATED
+    "/{vehicle_id}/locations",
+    response_model=PingOut,
+    status_code=status.HTTP_201_CREATED,
 )
 def report_location(vehicle_id: int, data: PingIn, db: Session = Depends(get_db)):
     """Record a GPS position. It is attached to the vehicle's en-route trip, if any."""
@@ -70,7 +74,9 @@ def report_location(vehicle_id: int, data: PingIn, db: Session = Depends(get_db)
         raise HTTPException(status.HTTP_409_CONFLICT, "Vehicle is inactive")
 
     trip_id = db.scalar(
-        select(Trip.id).where(Trip.vehicle_id == vehicle_id, Trip.status == TripStatus.en_route)
+        select(Trip.id).where(
+            Trip.vehicle_id == vehicle_id, Trip.status == TripStatus.en_route
+        )
     )
     ping = LocationPing(
         vehicle_id=vehicle_id,

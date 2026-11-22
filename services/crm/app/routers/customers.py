@@ -68,11 +68,15 @@ def list_customers(
     )
     if q:
         pattern = f"%{q}%"
-        stmt = stmt.where(or_(Customer.first_name.ilike(pattern), Customer.last_name.ilike(pattern)))
+        stmt = stmt.where(
+            or_(Customer.first_name.ilike(pattern), Customer.last_name.ilike(pattern))
+        )
     return db.scalars(stmt.limit(limit).offset(offset)).all()
 
 
-@router.post("/customers", response_model=CustomerOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/customers", response_model=CustomerOut, status_code=status.HTTP_201_CREATED
+)
 def create_customer(data: CustomerCreate, db: Session = Depends(get_db)):
     customer = Customer(
         **data.model_dump(exclude={"contacts"}),
@@ -89,7 +93,9 @@ def get_customer(customer_id: int, db: Session = Depends(get_db)):
 
 
 @router.patch("/customers/{customer_id}", response_model=CustomerOut)
-def update_customer(customer_id: int, data: CustomerUpdate, db: Session = Depends(get_db)):
+def update_customer(
+    customer_id: int, data: CustomerUpdate, db: Session = Depends(get_db)
+):
     customer = _load_customer(db, customer_id)
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(customer, field, value)
@@ -103,7 +109,8 @@ def delete_customer(customer_id: int, db: Session = Depends(get_db)):
     customer = _load_customer(db, customer_id)
     if db.scalar(select(exists().where(Quote.customer_id == customer_id))):
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "Customer has quotes; delete or reassign them first"
+            status.HTTP_409_CONFLICT,
+            "Customer has quotes; delete or reassign them first",
         )
     db.delete(customer)
     db.commit()
@@ -123,7 +130,9 @@ def list_contacts(customer_id: int, db: Session = Depends(get_db)):
     response_model=ContactOut,
     status_code=status.HTTP_201_CREATED,
 )
-def create_contact(customer_id: int, data: ContactCreate, db: Session = Depends(get_db)):
+def create_contact(
+    customer_id: int, data: ContactCreate, db: Session = Depends(get_db)
+):
     _load_customer(db, customer_id)
     if data.is_primary:
         _clear_primary(db, customer_id, data.kind)
@@ -140,7 +149,10 @@ def update_contact(contact_id: int, data: ContactUpdate, db: Session = Depends(g
     changes = data.model_dump(exclude_unset=True)
     if changes.get("is_primary", contact.is_primary):
         _clear_primary(
-            db, contact.customer_id, changes.get("kind", contact.kind), except_id=contact.id
+            db,
+            contact.customer_id,
+            changes.get("kind", contact.kind),
+            except_id=contact.id,
         )
     for field, value in changes.items():
         setattr(contact, field, value)

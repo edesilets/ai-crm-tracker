@@ -13,7 +13,9 @@ SITE_FIELDS = ("street", "street2", "city", "state", "postal_code")
 
 def _load_quote(db: Session, quote_id: int) -> Quote:
     quote = db.scalar(
-        select(Quote).where(Quote.id == quote_id).options(selectinload(Quote.line_items))
+        select(Quote)
+        .where(Quote.id == quote_id)
+        .options(selectinload(Quote.line_items))
     )
     if quote is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Quote not found")
@@ -21,7 +23,10 @@ def _load_quote(db: Session, quote_id: int) -> Quote:
 
 
 def _build_line_items(items: list[LineItemIn]) -> list[QuoteLineItem]:
-    return [QuoteLineItem(position=i, **item.model_dump()) for i, item in enumerate(items, 1)]
+    return [
+        QuoteLineItem(position=i, **item.model_dump())
+        for i, item in enumerate(items, 1)
+    ]
 
 
 @router.get("", response_model=list[QuoteOut])
@@ -32,7 +37,9 @@ def list_quotes(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Quote).options(selectinload(Quote.line_items)).order_by(Quote.id.desc())
+    stmt = (
+        select(Quote).options(selectinload(Quote.line_items)).order_by(Quote.id.desc())
+    )
     if customer_id is not None:
         stmt = stmt.where(Quote.customer_id == customer_id)
     if status_ is not None:
@@ -82,7 +89,8 @@ def delete_quote(quote_id: int, db: Session = Depends(get_db)):
     if quote.status != QuoteStatus.draft:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Only draft quotes can be deleted; set the status to declined or expired instead",
+            "Only draft quotes can be deleted; "
+            "set the status to declined or expired instead",
         )
     db.delete(quote)
     db.commit()
