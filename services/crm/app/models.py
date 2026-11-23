@@ -1,21 +1,28 @@
 import enum
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    ColumnElement,
     Date,
+    DateTime,
     Enum,
     ForeignKey,
     Index,
     Numeric,
     String,
     Text,
+    and_,
     false,
+    func,
+    or_,
+    select,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from .db import Base, TimestampMixin
 
@@ -34,6 +41,14 @@ class QuoteStatus(enum.StrEnum):
     accepted = "accepted"
     declined = "declined"
     expired = "expired"
+
+
+class PaymentMethod(enum.StrEnum):
+    cash = "cash"
+    check = "check"
+    card = "card"
+    bank_transfer = "bank_transfer"
+    other = "other"
 
 
 def _enum_column(enum_cls: type[enum.Enum], name: str) -> Enum:
@@ -68,6 +83,12 @@ class Customer(TimestampMixin, Base):
         order_by="CustomerContact.id",
     )
     quotes: Mapped[list["Quote"]] = relationship(back_populates="customer")
+    jobs: Mapped[list["Job"]] = relationship(back_populates="customer")
+
+    if TYPE_CHECKING:
+        # Calculated: True while the customer has at least one open job.
+        # Defined at the bottom of this module, after Job.
+        is_active: Mapped[bool]
 
 
 class CustomerContact(TimestampMixin, Base):
@@ -126,6 +147,11 @@ class Quote(TimestampMixin, Base):
         cascade="all, delete-orphan",
         order_by="QuoteLineItem.position",
     )
+    job: Mapped["Job | None"] = relationship(back_populates="quote")
+
+    if TYPE_CHECKING:
+        # Calculated: the job created when this quote was accepted, if any.
+        job_id: Mapped[int | None]
 
     @property
     def total(self) -> Decimal:
@@ -153,3 +179,140 @@ class QuoteLineItem(Base):
     @property
     def line_total(self) -> Decimal:
         return (self.quantity * self.unit_price).quantize(CENTS)
+
+
+class Job(TimestampMixin, Base):
+    """Work for an accepted quote. Created automatically when a quote is accepted.
+
+    A job is open until it is paid in full and has no outstanding callbacks
+    (or it is cancelled).
+    """
+
+    __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint("amount_due >= 0", name="amount_due_not_negative"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quote_id: Mapped[int] = mapped_column(
+        ForeignKey("quotes.id", ondelete="RESTRICT"), unique=True
+    )
+    customer_id: Mapped[int] = mapped_column(
+        ForeignKey("customers.id", ondelete="RESTRICT"), index=True
+    )
+    # Copied from the quote total on acceptance; can be adjusted for change orders.
+    amount_due: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    work_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    quote: Mapped[Quote] = relationship(back_populates="job")
+    customer: Mapped[Customer] = relationship(back_populates="jobs")
+    payments: Mapped[list["Payment"]] = relationship(
+        back_populates="job", order_by="(Payment.received_on, Payment.id)"
+    )
+    callbacks: Mapped[list["JobCallback"]] = relationship(
+        back_populates="job",
+        cascade="all, delete-orphan",
+        order_by="JobCallback.id",
+    )
+
+    if TYPE_CHECKING:
+        # Calculated columns, defined at the bottom of this module.
+        # (Under TYPE_CHECKING so SQLAlchemy doesn't create real columns for them.)
+        amount_paid: Mapped[Decimal]
+        open_callback_count: Mapped[int]
+        is_open: Mapped[bool]
+
+    @property
+    def balance_due(self) -> Decimal:
+        return self.amount_due - self.amount_paid
+
+    @property
+    def payment_received(self) -> bool:
+        return self.amount_paid >= self.amount_due
+
+
+class Payment(TimestampMixin, Base):
+    """Money received for a job. Deposits and partial payments are separate rows."""
+
+    __tablename__ = "payments"
+    __table_args__ = (CheckConstraint("amount > 0", name="amount_positive"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="RESTRICT"), index=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    received_on: Mapped[date] = mapped_column(Date, server_default=func.current_date())
+    method: Mapped[PaymentMethod] = mapped_column(
+        _enum_column(PaymentMethod, "payment_method")
+    )
+    reference: Mapped[str | None] = mapped_column(String(100))  # check no., txn id
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    job: Mapped[Job] = relationship(back_populates="payments")
+
+
+class JobCallback(TimestampMixin, Base):
+    """A required return visit to the job site.
+
+    Outstanding until completed_at is set.
+    """
+
+    __tablename__ = "job_callbacks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), index=True
+    )
+    reason: Mapped[str] = mapped_column(String(500))
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    job: Mapped[Job] = relationship(back_populates="callbacks")
+
+
+# ---------- calculated columns ----------
+# Computed in SQL on every read, so they are always current and can be filtered on.
+
+_amount_paid = (
+    select(func.coalesce(func.sum(Payment.amount), 0))
+    .where(Payment.job_id == Job.id)
+    .correlate_except(Payment)
+    .scalar_subquery()
+)
+_open_callback_count = (
+    select(func.count(JobCallback.id))
+    .where(JobCallback.job_id == Job.id, JobCallback.completed_at.is_(None))
+    .correlate_except(JobCallback)
+    .scalar_subquery()
+)
+
+
+def job_is_open() -> ColumnElement[bool]:
+    """Not cancelled, and either not fully paid or waiting on a callback."""
+    return and_(
+        Job.cancelled_at.is_(None),
+        or_(_amount_paid < Job.amount_due, _open_callback_count > 0),
+    )
+
+
+Job.amount_paid = column_property(_amount_paid)
+Job.open_callback_count = column_property(_open_callback_count)
+Job.is_open = column_property(job_is_open())
+
+Customer.is_active = column_property(
+    select(Job.id)
+    .where(Job.customer_id == Customer.id, job_is_open())
+    .correlate_except(Job)
+    .exists()
+)
+
+Quote.job_id = column_property(
+    select(Job.id)
+    .where(Job.quote_id == Quote.id)
+    .correlate_except(Job)
+    .scalar_subquery()
+)

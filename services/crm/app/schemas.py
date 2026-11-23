@@ -2,9 +2,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, ClassVar
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from .models import ContactKind, QuoteStatus
+from .models import ContactKind, PaymentMethod, QuoteStatus
 
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 OptStr100 = Annotated[str | None, Field(default=None, max_length=100)]
@@ -104,6 +104,10 @@ class CustomerUpdate(PatchModel):
 
 class CustomerOut(ORMModel, CustomerFields):
     id: int
+    is_active: bool = Field(
+        description="True while the customer has an open job "
+        "(not fully paid, or a callback is outstanding)."
+    )
     contacts: list[ContactOut]
     created_at: datetime
     updated_at: datetime
@@ -164,5 +168,86 @@ class QuoteOut(ORMModel, QuoteSiteFields):
     notes: str | None
     line_items: list[LineItemOut]
     total: Decimal
+    job_id: int | None = Field(description="Job created when the quote was accepted.")
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------- jobs ----------
+
+Money = Annotated[Decimal, Field(max_digits=12, decimal_places=2)]
+
+
+class PaymentCreate(BaseModel):
+    amount: Annotated[Money, Field(gt=0)]
+    method: PaymentMethod
+    received_on: date | None = Field(default=None, description="Defaults to today.")
+    reference: Annotated[str | None, Field(default=None, max_length=100)]
+    notes: str | None = None
+
+
+class PaymentOut(ORMModel):
+    id: int
+    job_id: int
+    amount: Decimal
+    method: PaymentMethod
+    received_on: date
+    reference: str | None
+    notes: str | None
+    created_at: datetime
+
+
+class CallbackCreate(BaseModel):
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+    scheduled_for: AwareDatetime | None = None
+    notes: str | None = None
+
+
+class CallbackUpdate(PatchModel):
+    NOT_NULL = ("reason",)
+
+    reason: Annotated[str | None, Field(default=None, min_length=1, max_length=500)]
+    scheduled_for: AwareDatetime | None = None
+    completed_at: AwareDatetime | None = None
+    notes: str | None = None
+
+
+class CallbackOut(ORMModel):
+    id: int
+    job_id: int
+    reason: str
+    scheduled_for: datetime | None
+    completed_at: datetime | None
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class JobUpdate(PatchModel):
+    NOT_NULL = ("amount_due",)
+
+    amount_due: Annotated[Money | None, Field(default=None, ge=0)]
+    work_completed_at: AwareDatetime | None = None
+    cancelled_at: AwareDatetime | None = None
+    notes: str | None = None
+
+
+class JobOut(ORMModel):
+    id: int
+    quote_id: int
+    customer_id: int
+    amount_due: Decimal
+    amount_paid: Decimal
+    balance_due: Decimal
+    payment_received: bool
+    open_callback_count: int
+    is_open: bool = Field(
+        description="Not cancelled, and either not fully paid or waiting on a callback."
+    )
+    work_completed_at: datetime | None
+    cancelled_at: datetime | None
+    notes: str | None
+    payments: list[PaymentOut]
+    callbacks: list[CallbackOut]
     created_at: datetime
     updated_at: datetime

@@ -4,11 +4,15 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .routers import customers, quotes
+from .routers import customers, jobs, quotes
 
-app = FastAPI(title="CRM", description="Customers, contact info and quotes.")
+app = FastAPI(
+    title="CRM",
+    description="Customers, contact info, quotes, jobs, payments and callbacks.",
+)
 app.include_router(customers.router)
 app.include_router(quotes.router)
+app.include_router(jobs.router)
 
 
 @app.get("/health", tags=["health"])

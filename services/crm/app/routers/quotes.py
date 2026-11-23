@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_db
-from ..models import Customer, Quote, QuoteLineItem, QuoteStatus
+from ..models import Customer, Job, Quote, QuoteLineItem, QuoteStatus
 from ..schemas import LineItemIn, QuoteCreate, QuoteOut, QuoteUpdate
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
@@ -20,6 +20,23 @@ def _load_quote(db: Session, quote_id: int) -> Quote:
     if quote is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Quote not found")
     return quote
+
+
+def _sync_job(db: Session, quote: Quote) -> None:
+    """Create the job when a quote is accepted; block un-accepting once it exists."""
+    has_job = quote.id is not None and db.scalar(
+        select(Job.id).where(Job.quote_id == quote.id)
+    )
+    if quote.status == QuoteStatus.accepted:
+        if not has_job:
+            db.add(
+                Job(quote=quote, customer_id=quote.customer_id, amount_due=quote.total)
+            )
+    elif has_job:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Quote already has a job; cancel the job instead of changing the status",
+        )
 
 
 def _build_line_items(items: list[LineItemIn]) -> list[QuoteLineItem]:
@@ -61,6 +78,7 @@ def create_quote(data: QuoteCreate, db: Session = Depends(get_db)):
 
     quote = Quote(**fields, line_items=_build_line_items(data.line_items))
     db.add(quote)
+    _sync_job(db, quote)
     db.commit()
     return _load_quote(db, quote.id)
 
@@ -78,6 +96,7 @@ def update_quote(quote_id: int, data: QuoteUpdate, db: Session = Depends(get_db)
         setattr(quote, field, value)
     if data.line_items is not None:
         quote.line_items = _build_line_items(data.line_items)
+    _sync_job(db, quote)
     db.commit()
     db.expire_all()
     return _load_quote(db, quote_id)

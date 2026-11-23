@@ -57,6 +57,9 @@ def _clear_primary(
 @router.get("/customers", response_model=list[CustomerOut])
 def list_customers(
     q: str | None = Query(None, description="Search first or last name"),
+    active: bool | None = Query(
+        None, description="true: customers with an open job; false: without one"
+    ),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -66,6 +69,8 @@ def list_customers(
         .options(selectinload(Customer.contacts))
         .order_by(Customer.last_name, Customer.first_name, Customer.id)
     )
+    if active is not None:
+        stmt = stmt.where(Customer.is_active if active else ~Customer.is_active)
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(

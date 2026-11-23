@@ -44,13 +44,31 @@ services/
 
 **crm database**
 
-- `customers`: first name, last name, address (street, street2, city, state, postal code, country)
+- `customers`: first name, last name, address (street, street2, city, state, postal code, country).
+  The API also returns **`is_active`**: true while the customer has at least one open job.
+  Filter with `GET /customers?active=true`.
 - `customer_contacts`: phone / email / other per customer, with a label (e.g. "mobile") and
   an `is_primary` flag; at most one primary per kind per customer
 - `quotes`: customer, title, status (`draft`, `sent`, `accepted`, `declined`, `expired`),
   job site address (defaults to the customer's address), valid-until date, notes
 - `quote_line_items`: description, quantity, unit price; the API returns each line total
   and the quote total
+- `jobs`: created automatically when a quote is accepted (one job per quote). Stores the
+  amount due (copied from the quote total; adjust it for change orders), when the work was
+  completed, and when the job was cancelled.
+- `payments`: money received for a job: amount, date, method (`cash`, `check`, `card`,
+  `bank_transfer`, `other`), reference (check number, transaction id). Deposits and
+  partial payments are separate rows.
+- `job_callbacks`: a required return visit to the job site: reason, scheduled time, and
+  `completed_at` (empty while the callback is still outstanding).
+
+A job is **open** until it is closed. It stays open while either:
+
+- **payment is not received**: payments add up to less than the amount due, or
+- **a callback is required**: it has a callback with no `completed_at`.
+
+Cancelled jobs are never open. A customer is **active** while they have an open job. Both
+are calculated by the database on every read, so they are never out of date.
 
 **tracking database**
 
@@ -81,7 +99,7 @@ curl -X POST localhost:8001/quotes -H 'content-type: application/json' -d '{
   "line_items": [{"description": "Shingles", "quantity": "10", "unit_price": "45.50"}]
 }'
 
-# 3. Customer accepts
+# 3. Customer accepts: this creates job 1 and the customer becomes active
 curl -X PATCH localhost:8001/quotes/1 -H 'content-type: application/json' -d '{"status": "accepted"}'
 
 # 4. Vehicle and trip to the job site
@@ -99,6 +117,19 @@ curl localhost:8002/trips/1/route
 
 # 7. Arrived at the job site
 curl -X POST localhost:8002/trips/1/arrive
+
+# 8. Payment received: once payments cover the amount due, the job closes
+curl -X POST localhost:8001/jobs/1/payments -H 'content-type: application/json' \
+  -d '{"amount": "455.00", "method": "check", "reference": "#1001"}'
+
+# 9. Something needs fixing at the site: the job (and customer) are open/active again
+curl -X POST localhost:8001/jobs/1/callbacks -H 'content-type: application/json' \
+  -d '{"reason": "Replace cracked shingle", "scheduled_for": "2026-12-01T09:00:00-05:00"}'
+curl -X POST localhost:8001/callbacks/1/complete
+
+# 10. Who still has open work?
+curl 'localhost:8001/customers?active=true'
+curl 'localhost:8001/jobs?open=true'
 ```
 
 See `/docs` on each app for every endpoint.
