@@ -4,15 +4,24 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .routers import customers, jobs, quotes
+from .routers import auth, billing, customers, pricing, properties, reports, work
+from .security import current_user
 
 app = FastAPI(
-    title="CRM",
-    description="Customers, contact info, quotes, jobs, payments and callbacks.",
+    title="Desilets Landworks CRM",
+    description=(
+        "Customers, properties, pricing, quotes, agreements, snow events, jobs, "
+        "invoices, payments, photos and reports.\n\n"
+        "Every endpoint except `/auth/login` and `/health` needs a token: log in "
+        "with `POST /auth/login`, then click **Authorize** and paste the token."
+    ),
 )
-app.include_router(customers.router)
-app.include_router(quotes.router)
-app.include_router(jobs.router)
+
+# Login and health checks are open; everything else needs a logged-in user.
+app.include_router(auth.public)
+protected = [Depends(current_user)]
+for module in (auth, customers, properties, pricing, work, billing, reports):
+    app.include_router(module.router, dependencies=protected)
 
 
 @app.get("/health", tags=["health"])

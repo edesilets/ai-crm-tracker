@@ -1,13 +1,19 @@
-import os
+import enum
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import DateTime, MetaData, create_engine, func
+from sqlalchemy import DateTime, Enum, MetaData, create_engine, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+from .config import DATABASE_URL, LOCAL_TIMEZONE
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# The session time zone makes CURRENT_DATE (used for overdue invoices etc.)
+# follow the business's local date rather than UTC.
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    connect_args={"options": f"-c timezone={LOCAL_TIMEZONE.key}"},
+)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 
 # Predictable constraint names make Alembic migrations stable.
@@ -31,6 +37,23 @@ class TimestampMixin:
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+def enum_column(enum_cls: type[enum.Enum], name: str) -> Enum:
+    """Stored as VARCHAR + CHECK constraint (easier to migrate than a PG enum)."""
+    return Enum(
+        enum_cls,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=30,
+        values_callable=lambda e: [m.value for m in e],
+    )
+
+
+def today() -> date:
+    """Today's date in the business time zone."""
+    return datetime.now(LOCAL_TIMEZONE).date()
 
 
 def get_db() -> Iterator[Session]:

@@ -1,142 +1,252 @@
 # ai-crm-tracker
 
-Two Python (FastAPI) apps in one project, run with Docker Compose:
+Private CRM and vehicle tracking for Desilets Landworks, run with Docker Compose. It
+implements the *CRM User Requirements* (customers, properties, pricing, quotes, agreements,
+snow events, jobs, invoices, payments, photos, activity history, dashboard and reports).
 
 | App | What it does | URL |
 | --- | --- | --- |
-| **crm** | Customers, their contact info, and quotes | http://localhost:8001/docs |
-| **tracking** | Vehicles, trips to job sites, live GPS positions | http://localhost:8002/docs |
-| pgAdmin | Browse the databases | http://localhost:5050 |
+| **crm** | Customers, properties, pricing, quotes, agreements, jobs, billing, photos, reports | http://127.0.0.1:8001/docs |
+| **tracking** | Vehicles, trips to job sites, live GPS positions | http://127.0.0.1:8002/docs |
+| pgAdmin | Browse the databases | http://127.0.0.1:5050 |
 
 Both apps share one Postgres server but each has **its own database** (`crm`, `tracking`).
-The tracking app stores the latest position of each vehicle in Redis.
+This step builds the API and data model. A web UI on top of the API is the next step.
 
-## Run it
+## First run
 
 ```bash
-cp .env.example .env   # then set real passwords
-docker compose up --build
+cp .env.example .env      # set real passwords; see "Security" for BIND_ADDRESS
+docker compose up --build -d
 ```
 
-Each app applies its database migrations on startup.
+Each app applies its database migrations on startup. Then create the first login (an
+admin, who can add the other users):
 
-> The `crm` and `tracking` databases are created by `db/init/01-create-databases.sh`,
-> which Postgres only runs when its data volume is new. If you started an older version
-> of this project before, reset the volume once with `docker compose down -v`
-> (this deletes the data).
+```bash
+docker compose exec crm python -m app.cli create-user you@example.com "Your Name" --admin
+```
 
-## Project layout
+Open http://127.0.0.1:8001/docs, call `POST /auth/login` with that email and password,
+click **Authorize** and paste the `access_token`. Every other request needs that token
+(`Authorization: Bearer <token>`), on both apps.
+
+Forgot a password? `docker compose exec crm python -m app.cli set-password you@example.com`
+
+> **Upgrading from the earlier version of this project:** the CRM was rebuilt from
+> scratch for the requirements. Old CRM data is not carried over, and Postgres now
+> stores its files in `./data/postgres` instead of the `pgdata` Docker volume. Start
+> fresh with `docker compose down`, then `docker volume rm ai-crm-tracker_pgdata`
+> (this deletes the old data), then `docker compose up --build`.
+
+## Folders
 
 ```
-docker-compose.yml
-db/init/                  creates the crm and tracking databases
-pgadmin/servers.json      pre-registers the Postgres server in pgAdmin
+data/postgres/        database files (Postgres)
+data/photos/          uploaded property photos (property-<id>/<uuid>.jpg)
+data/backups/         backups from scripts/backup.sh
+db/init/              creates the crm and tracking databases on first start
+pgadmin/servers.json  pre-registers the Postgres server in pgAdmin
+scripts/backup.sh     backs up both databases and the photos
 services/
   crm/
-    app/                  FastAPI app (models.py, schemas.py, routers/)
-    migrations/           Alembic migrations for the crm database
+    app/models/       tables, one file per area (customers, properties, pricing, work, billing)
+    app/schemas/      request and response shapes
+    app/routers/      API endpoints
+    app/cli.py        user admin commands
+    migrations/       Alembic migrations for the crm database
+    tests/            pytest suite
   tracking/
-    app/                  FastAPI app (+ cache.py for Redis, crm_client.py)
-    migrations/           Alembic migrations for the tracking database
+    app/              FastAPI app (auth.py, cache.py for Redis, crm_client.py)
+    migrations/       Alembic migrations for the tracking database
 ```
 
-## Data model
+`data/` is not committed to git (only the empty folders are).
 
-**crm database**
+## Data model (crm database)
 
-- `customers`: first name, last name, address (street, street2, city, state, postal code, country).
-  The API also returns **`is_active`**: true while the customer has at least one open job.
-  Filter with `GET /customers?active=true`.
-- `customer_contacts`: phone / email / other per customer, with a label (e.g. "mobile") and
-  an `is_primary` flag; at most one primary per kind per customer
-- `quotes`: customer, title, status (`draft`, `sent`, `accepted`, `declined`, `expired`),
-  job site address (defaults to the customer's address), valid-until date, notes
-- `quote_line_items`: description, quantity, unit price; the API returns each line total
-  and the quote total
-- `jobs`: created automatically when a quote is accepted (one job per quote). Stores the
-  amount due (copied from the quote total; adjust it for change orders), when the work was
-  completed, and when the job was cancelled.
-- `payments`: money received for a job: amount, date, method (`cash`, `check`, `card`,
-  `bank_transfer`, `other`), reference (check number, transaction id). Deposits and
-  partial payments are separate rows.
-- `job_callbacks`: a required return visit to the job site: reason, scheduled time, and
-  `completed_at` (empty while the callback is still outstanding).
+**Customers and contacts**
 
-A job is **open** until it is closed. It stays open while either:
+- `customers`: name, company, residential/commercial, **status** (`lead`, `quoted`,
+  `active`, `inactive`, `lost`), preferred contact method (phone/text/email), lead source,
+  first-contacted and follow-up dates, billing address, billing terms (due on receipt,
+  net 15/30/45/60, prepaid, other), notes.
+  - Status is set by staff. Sending a quote moves a lead to `quoted`; accepting one moves
+    the customer to `active`.
+  - Two values are **calculated** on every read: `unpaid_balance` (owed on issued
+    invoices) and **`has_open_work`** (money still owed, or a callback still outstanding).
+- `customer_contacts`: phones, emails and other contacts, one primary per kind. The
+  primary phone and email are shown on the customer.
+- `activities`: history of notes, calls, texts, emails, site visits and follow-ups, with
+  an optional property and follow-up date.
 
-- **payment is not received**: payments add up to less than the amount due, or
-- **a callback is required**: it has a callback with no `completed_at`.
+**Properties and photos**
 
-Cancelled jobs are never open. A customer is **active** while they have an open job. Both
-are calculated by the database on every read, so they are never out of date.
+- `properties`: one customer can have many. Name, address, type (residential, commercial,
+  mixed, other), map coordinates, driveway length and surface, size category, service
+  difficulty, estimated service time, access instructions, parking restrictions, snow
+  storage locations, hazards, special instructions, notes, active/inactive.
+- `property_photos`: many per property, optionally tied to a job. Category (general,
+  before service, after service, hazard, damage, other), caption, description, original
+  file name, upload date and photo date (read from the camera data when present). The
+  files are stored in `data/photos/`; the database keeps only the details.
 
-**tracking database**
+**Services, pricing, quotes, agreements**
 
-- `vehicles`: name, license plate (unique), active flag
-- `trips`: a vehicle's drive to the job site of a CRM quote. Stores the CRM `quote_id` and
-  `customer_id` and a copy of the job site address taken from the quote when the trip is
-  created. Status: `planned` → `en_route` → `arrived` (or `cancelled`). A vehicle can only
-  be en route on one trip at a time.
-- `location_pings`: latitude, longitude, speed, heading and device time. Pings are linked
-  to the vehicle's en-route trip automatically.
+- `services`: plowing, shoveling, salting, snowblowing, vehicle clean-off, driveway
+  staking, land clearing, site preparation, land grading, dump trailer, material
+  delivery, other. Each has a billing unit (per visit, per storm, flat rate, hourly, per
+  month, season, load, cubic yard, ton or unit) and an optional default rate. One of each
+  is created to start with; add or rename them as you like.
+- `quotes` and `quote_items`: a quote is for one property and has several service
+  lines. Each line has a quantity and either a fixed price or **snowfall tiers** (minimum
+  and maximum depth, with a price per tier), plus an optional activation depth. Statuses:
+  `draft`, `sent`, `accepted`, `declined`, `expired`, `withdrawn`, with issued, expiry,
+  sent, accepted and closed dates. Quotes are never overwritten once decided, so they
+  stay as history.
+- `agreements`: the accepted terms for a property. Start and end dates, status
+  (`pending`, `active`, `paused`, `ended`, `cancelled`), activation depth, billing method
+  (per visit, per storm, monthly, seasonal, on completion), special terms, crew
+  instructions.
+  - `POST /quotes/{id}/accept` creates the agreement with its **own copy** of the
+    quote's prices, so later quotes or service rate changes never change accepted
+    pricing.
+- `agreement_prices`: the price of each service under the agreement, with an
+  effective-from and effective-to date. A **rate change** adds a new row and ends the old
+  one the day before, so price history is kept.
+  - How a price is worked out: below the activation depth the price is 0. Otherwise a
+    tiered price uses the tier where minimum ≤ depth < maximum, and a fixed price
+    applies whatever the depth.
+  - Preview a price with `GET /agreements/{id}/price?service_id=..&depth_in=..`.
 
-The two databases are not linked by foreign keys. The tracking app calls the CRM API to
-look up a quote when a trip is created, and only **accepted** quotes can get a trip.
+**Snow events and jobs**
 
-## Example: from customer to vehicle on its way
+- `snow_events`: name, start and end time, snowfall, notes.
+  `POST /snow-events/{id}/jobs` schedules jobs for many properties at once.
+- `jobs`: property, agreement (picked automatically when the property has exactly one
+  active agreement), snow event, scheduled/started/completed times, measured depth,
+  work notes and internal notes. Statuses: `scheduled`, `in_progress`, `completed`,
+  `cancelled`.
+- `job_items`: services performed, with quantities and prices. Leave the price out and
+  it is priced from the agreement using the measured depth (or else the event's
+  snowfall). `POST /jobs/{id}/reprice` recalculates after the depth changes.
+- `job_callbacks`: a return visit still needed at the site.
+
+**Billing**
+
+- `invoices`: unique number (`INV-1001`, `INV-1002`, ...), customer and property, issue
+  date, due date (from the customer's billing terms unless given), notes. Status is
+  calculated: `draft`, `issued`, `partially_paid`, `paid`, `overdue` or `void`.
+- `invoice_items`: built from completed jobs (each job item can only be billed once,
+  unless its invoice is voided) plus any extra charges.
+- `payments`: date, amount, method (cash, check, card, ACH, Venmo, Zelle, other),
+  reference and notes. Partial payments are allowed, but a payment can't be more than
+  the balance. Customer balances add up across all their invoices.
+
+**Logins**
+
+- `users` and `api_tokens`: staff accounts with hashed passwords (scrypt). Logging in
+  returns a token, and only a hash of it is stored. Tokens expire after
+  `TOKEN_TTL_HOURS` and can be revoked with `POST /auth/logout`. Admins manage users at
+  `/users`.
+
+## Data model (tracking database)
+
+- `vehicles`: name, license plate, active flag.
+- `trips`: a vehicle's drive to the property of a CRM **job**. Create one with
+  `{"vehicle_id": 1, "job_id": 42}`. Only scheduled or in-progress jobs can have trips.
+  The trip copies the job's customer, property, address and coordinates from the CRM.
+  Status: `planned` → `en_route` → `arrived` (or `cancelled`). A vehicle can be en route
+  on only one trip at a time.
+- `location_pings`: GPS positions, linked to the vehicle's en-route trip automatically.
+  Redis keeps the latest position of each vehicle.
+
+The tracking app uses CRM logins. It checks each token with the CRM and remembers the
+answer for `AUTH_CACHE_SECONDS` (60 by default), and it passes the token on when it calls
+the CRM. Log a truck's phone or GPS device in with its own login and a `token_name`.
+
+## API overview (crm)
+
+| Area | Endpoints |
+| --- | --- |
+| Login | `POST /auth/login`, `/auth/logout`, `GET /auth/me`, `POST /auth/password`, `/users` |
+| Customers | `/customers` (search with `q` by name, company, phone, email, street, city or ZIP; filter by `status`, `has_open_work`, `follow_up_due`), `/customers/{id}/summary`, `/customers/{id}/contacts` |
+| Activity | `/activities`, `/customers/{id}/activities`, `/activities/follow-ups` |
+| Properties | `/properties` (search and filters), `/properties/{id}/photos` (upload), `/photos/{id}/file` |
+| Pricing | `/services`, `/quotes`, `/quotes/{id}/accept`, `/agreements`, `/agreements/{id}/prices` |
+| Work | `/snow-events`, `/jobs` (`/start`, `/complete`, `/cancel`, `/items`, `/reprice`), `/callbacks` |
+| Billing | `/invoices` (`/issue`, `/void`, `/jobs`, `/items`, `/payments`), `/payments` |
+| Reports | `/dashboard`, `/reports/revenue?group_by=customer\|property`, `/reports/seasonal-revenue`, `/reports/unpaid-invoices`, `/reports/payments`, `/reports/jobs`, `/reports/customer-activity`, `/reports/quote-acceptance` |
+
+`GET /customers/{id}/summary` gives counts and totals for everything linked to a customer,
+with links to each list (properties, quotes, agreements, jobs, invoices, payments,
+photos, activities). The full reference is at `/docs`.
+
+## Security
+
+This is a private system with no public customer portal.
+
+- **Reach it only over your VPN.** Every published port binds to `BIND_ADDRESS`
+  (`127.0.0.1` by default, meaning this machine only). Set it to the server's VPN
+  address, for example `10.8.0.1`, so only VPN users can connect. Don't use
+  `0.0.0.0` on a machine that's reachable from the internet. Postgres and Redis are
+  never published.
+- **Every API request needs a login token**, except `POST /auth/login` and `/health`.
+  Only admins can create users or change other users. A deactivated user's tokens stop
+  working right away in the CRM, and within `AUTH_CACHE_SECONDS` in tracking.
+- **pgAdmin asks for its own login** (`PGADMIN_DEFAULT_EMAIL` / `PGADMIN_DEFAULT_PASSWORD`).
+  The "ai-crm-tracker" server is already listed; enter `POSTGRES_PASSWORD` when asked. If
+  you change `POSTGRES_USER`, update `pgadmin/servers.json` to match.
+- Change every password in `.env`, and keep `.env` and `data/` out of git (both are
+  already in `.gitignore`).
+
+## Photos folder permissions
+
+The crm app runs as user `APP_UID:APP_GID` (1000:1000 by default) and must be able to write
+to `data/photos`. If your user ID isn't 1000, set `APP_UID` and `APP_GID` in `.env` to the
+output of `id -u` and `id -g`, or run `sudo chown -R 1000:1000 data/photos`.
+
+## Backups
 
 ```bash
-# 1. Customer with contact info
-curl -X POST localhost:8001/customers -H 'content-type: application/json' -d '{
-  "first_name": "Ada", "last_name": "Lovelace",
-  "street": "1 Main St", "city": "Boston", "state": "MA", "postal_code": "02101",
-  "contacts": [{"kind": "phone", "value": "555-0100", "label": "mobile", "is_primary": true}]
-}'
-
-# 2. Quote with line items (job site = customer address unless site_* fields are given)
-curl -X POST localhost:8001/quotes -H 'content-type: application/json' -d '{
-  "customer_id": 1, "title": "Roof repair",
-  "line_items": [{"description": "Shingles", "quantity": "10", "unit_price": "45.50"}]
-}'
-
-# 3. Customer accepts: this creates job 1 and the customer becomes active
-curl -X PATCH localhost:8001/quotes/1 -H 'content-type: application/json' -d '{"status": "accepted"}'
-
-# 4. Vehicle and trip to the job site
-curl -X POST localhost:8002/vehicles -H 'content-type: application/json' -d '{"name": "Truck 1", "license_plate": "ABC123"}'
-curl -X POST localhost:8002/trips -H 'content-type: application/json' -d '{"vehicle_id": 1, "quote_id": 1}'
-curl -X POST localhost:8002/trips/1/start
-
-# 5. The vehicle's GPS device / phone reports positions
-curl -X POST localhost:8002/vehicles/1/locations -H 'content-type: application/json' \
-  -d '{"latitude": 42.36, "longitude": -71.06, "speed_kph": 48, "recorded_at": "2026-11-10T15:04:05Z"}'
-
-# 6. Where is it now? Where has it been?
-curl localhost:8002/vehicles/1/location
-curl localhost:8002/trips/1/route
-
-# 7. Arrived at the job site
-curl -X POST localhost:8002/trips/1/arrive
-
-# 8. Payment received: once payments cover the amount due, the job closes
-curl -X POST localhost:8001/jobs/1/payments -H 'content-type: application/json' \
-  -d '{"amount": "455.00", "method": "check", "reference": "#1001"}'
-
-# 9. Something needs fixing at the site: the job (and customer) are open/active again
-curl -X POST localhost:8001/jobs/1/callbacks -H 'content-type: application/json' \
-  -d '{"reason": "Replace cracked shingle", "scheduled_for": "2026-12-01T09:00:00-05:00"}'
-curl -X POST localhost:8001/callbacks/1/complete
-
-# 10. Who still has open work?
-curl 'localhost:8001/customers?active=true'
-curl 'localhost:8001/jobs?open=true'
+docker compose run --rm backup
 ```
 
-See `/docs` on each app for every endpoint.
+This writes `data/backups/<date>_<time>/` with `crm.dump` and `tracking.dump` (Postgres
+custom format) and `photos.tar.gz`. It keeps the newest `BACKUP_KEEP` backups (14 by
+default). To run it every night at 2:15, add a cron job on the server:
+
+```
+15 2 * * * cd /path/to/ai-crm-tracker && docker compose run --rm backup >> data/backups/backup.log 2>&1
+```
+
+Copy `data/backups` to another machine or drive as well; a backup on the same disk won't
+survive that disk failing.
+
+**Restore** (this replaces the current data):
+
+```bash
+docker compose stop crm tracking
+B=data/backups/2026-12-03_021500        # the backup to restore
+docker compose exec -T db pg_restore -U app -d crm --clean --if-exists --no-owner < $B/crm.dump
+docker compose exec -T db pg_restore -U app -d tracking --clean --if-exists --no-owner < $B/tracking.dump
+tar -xzf $B/photos.tar.gz -C data/photos
+docker compose start crm tracking
+```
+
+## Tests
+
+The crm tests need a throwaway Postgres database; they drop and rebuild its schema.
+
+```bash
+cd services/crm
+pip install -r requirements.txt -r requirements-dev.txt
+TEST_DATABASE_URL=postgresql+psycopg://app:pw@localhost:5432/crm_test pytest
+```
 
 ## Changing the database schema
 
-Edit `app/models.py` in the app, then generate and review a migration:
+Edit the models in `app/models/`, then generate and review a migration:
 
 ```bash
 docker compose exec crm alembic revision --autogenerate -m "describe the change"
@@ -161,16 +271,8 @@ ruff format .     # format
 ruff check .      # lint (add --fix to auto-fix)
 ```
 
-## pgAdmin
-
-Open http://localhost:5050. pgAdmin's own login is turned off (desktop mode), so only
-expose port 5050 on a trusted machine. The "ai-crm-tracker" server is already listed;
-enter `POSTGRES_PASSWORD` when asked. If you change `POSTGRES_USER`, update
-`pgadmin/servers.json` to match.
-
 ## Stop
 
 ```bash
-docker compose down        # keep data
-docker compose down -v     # also delete all data
+docker compose down        # stop; data in ./data is kept
 ```

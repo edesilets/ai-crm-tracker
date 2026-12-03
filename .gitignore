@@ -2,3 +2,8 @@
 __pycache__/
 *.pyc
 .venv/
+
+# Live data: database files, uploaded photos, backups. Keep the empty folders.
+data/*/*
+!data/*/.gitkeep
+.pytest_cache/

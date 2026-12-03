@@ -41,7 +41,7 @@ class Vehicle(TimestampMixin, Base):
 
 
 class Trip(TimestampMixin, Base):
-    """A vehicle's drive to the job site of one CRM quote."""
+    """A vehicle's drive to the property of one CRM job."""
 
     __tablename__ = "trips"
     __table_args__ = (
@@ -59,14 +59,17 @@ class Trip(TimestampMixin, Base):
         ForeignKey("vehicles.id", ondelete="RESTRICT"), index=True
     )
     # IDs from the CRM service. Not foreign keys: the CRM lives in a separate database.
-    quote_id: Mapped[int] = mapped_column(index=True)
+    job_id: Mapped[int] = mapped_column(index=True)
+    property_id: Mapped[int] = mapped_column(index=True)
     customer_id: Mapped[int] = mapped_column(index=True)
-    # Job site address copied from the CRM quote when the trip is created.
+    # Job site copied from the CRM when the trip is created.
     dest_street: Mapped[str | None] = mapped_column(String(255))
     dest_street2: Mapped[str | None] = mapped_column(String(255))
     dest_city: Mapped[str | None] = mapped_column(String(100))
     dest_state: Mapped[str | None] = mapped_column(String(100))
     dest_postal_code: Mapped[str | None] = mapped_column(String(20))
+    dest_latitude: Mapped[float | None] = mapped_column(Float)
+    dest_longitude: Mapped[float | None] = mapped_column(Float)
     status: Mapped[TripStatus] = mapped_column(
         Enum(
             TripStatus,

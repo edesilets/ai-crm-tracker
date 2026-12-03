@@ -82,19 +82,22 @@ class PingOut(ORMModel):
 
 class TripCreate(BaseModel):
     vehicle_id: int
-    quote_id: int
+    job_id: int = Field(description="CRM job (scheduled or in progress)")
 
 
 class TripOut(ORMModel):
     id: int
     vehicle_id: int
-    quote_id: int
+    job_id: int
+    property_id: int
     customer_id: int
     dest_street: str | None
     dest_street2: str | None
     dest_city: str | None
     dest_state: str | None
     dest_postal_code: str | None
+    dest_latitude: float | None
+    dest_longitude: float | None
     status: TripStatus
     started_at: datetime | None
     arrived_at: datetime | None

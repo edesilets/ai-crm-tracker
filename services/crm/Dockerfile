@@ -12,7 +12,9 @@ COPY alembic.ini .
 COPY migrations ./migrations
 COPY app ./app
 
-RUN useradd --create-home appuser
+# Photos are stored here; docker-compose mounts ./data/photos over it.
+RUN useradd --uid 1000 --create-home appuser \
+    && mkdir -p /data/photos && chown appuser:appuser /data/photos
 USER appuser
 
 EXPOSE 8000
