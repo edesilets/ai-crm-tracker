@@ -65,6 +65,8 @@ services/
 
 ## Data model (crm database)
 
+Diagram of every table and how they connect: [docs/ERD.md](docs/ERD.md).
+
 **Customers and contacts**
 
 - `customers`: name, company, residential/commercial, **status** (`lead`, `quoted`,
