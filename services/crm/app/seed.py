@@ -4,9 +4,10 @@ Run inside the crm container (see README, "Demo data"):
 
     docker compose exec crm python -m app.cli seed-demo
 
-Everything is invented: people, companies, phone numbers (555-01xx), emails
-(@example.com/.net/.org), and addresses on made-up streets in real towns around
-Burlington, Vermont, with coordinates near each town. No table gets more than
+Everything is invented. Names, companies, street addresses and emails come from
+Faker (emails only at example.com/.net/.org); phone numbers use the 555-01xx range
+reserved for fiction. Streets are placed in real towns around Burlington, Vermont,
+with coordinates near each town. No table gets more than
 MAX_ROWS rows. The data hangs together the way real data would: accepted quotes
 became agreements with copied prices, snow-event jobs are priced from those
 agreements, completed jobs are invoiced, and payments never exceed a balance.
@@ -21,11 +22,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from faker import Faker
 from PIL import Image, ImageDraw
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import storage
+from .addresses import address_key
 from .config import LOCAL_TIMEZONE
 from .db import today
 from .models import (
@@ -84,72 +87,7 @@ class SeedError(Exception):
     pass
 
 
-# ---------- made-up names and places ----------
-
-
-def _words(text: str) -> list[str]:
-    return text.split()
-
-
-def _list(text: str) -> list[str]:
-    return [part.strip() for part in text.split(",")]
-
-
-FIRST_NAMES = _words(
-    "James Mary Robert Linda Michael Susan William Karen David Nancy Richard Lisa "
-    "Joseph Betty Thomas Sandra Daniel Ashley Matthew Donna Mark Emily Paul "
-    "Michelle Steven Carol Andrew Amanda Kevin Melissa Brian Deborah George Rebecca "
-    "Timothy Laura Ryan Sharon Jason Cynthia Gary Kathleen Eric Amy Jacob Angela "
-    "Nicholas Heather Jonathan Rachel Scott Megan Brandon Hannah Benjamin Abigail "
-    "Samuel Olivia Gregory Claire Patrick Nora"
-)
-LAST_NAMES = _words(
-    "Abbott Barrett Beaulieu Bergeron Boucher Bouchard Carpenter Cloutier Davidson "
-    "Dubois Ellsworth Fairbanks Fontaine Gagnon Gauthier Goodrich Hathaway Hebert "
-    "Hollister Jameson Kimball Lafleur Lambert Langlois Lavoie Leblanc Lemieux "
-    "Marchand Mayhew Mercier Morin Nadeau Norcross Ouellette Pelletier Perreault "
-    "Pike Poirier Prescott Quimby Robichaud Rousseau Sargent Simard Stoddard Thayer "
-    "Thibodeau Tremblay Underhill Vachon Wheelock Whitcomb Winslow Woodbury"
-)
-COMPANY_WORDS = [
-    "Lakeside",
-    "Summit",
-    "Green Mountain",
-    "Birchwood",
-    "Champlain",
-    "Maple Ridge",
-    "Northfield",
-    "Pine Hollow",
-    "Riverbend",
-    "Stonegate",
-    "Valley View",
-    "Cedar Brook",
-    "Harbor Point",
-    "Ledgewood",
-]
-COMPANY_KINDS = [
-    "Properties LLC",
-    "Dental Group",
-    "Family Practice",
-    "Condominium Assn",
-    "Plaza",
-    "Self Storage",
-    "Auto Care",
-    "Bakery",
-    "Office Park",
-    "Veterinary Clinic",
-    "Fitness",
-    "Community Church",
-]
-STREET_ROOTS = _list(
-    "Birch, Maple, Oak, Elm, Spruce, Hemlock, Cedar, Willow, Aspen, Juniper, "
-    "Tamarack, Laurel, Hawthorn, Chestnut, Butternut, Sumac, Orchard, Meadow, "
-    "Brookside, Hillcrest, Ridgeview, Fox Run, Deer Path, Partridge, Heron, Loon, "
-    "Kestrel, Osprey, Falcon, Bluebird, Cardinal, Fieldstone, Granite, Quarry, "
-    "Ledge, Millpond, Sawmill, Covered Bridge, Sugarhouse, Cobblestone, Hayfield, "
-    "Wheatfield"
-)
-STREET_SUFFIXES = ["Rd", "St", "Ln", "Dr", "Way", "Ave", "Ct", "Cir", "Ter", "Hl"]
+# ---------- places ----------
 
 
 @dataclass(frozen=True)
@@ -338,13 +276,14 @@ def season_start(on: date) -> date:
 
 
 class Generator:
-    def __init__(self, db: Session, rng: random.Random, photos: bool):
+    def __init__(self, db: Session, rng: random.Random, fake: Faker, photos: bool):
         self.db = db
         self.rng = rng
+        self.fake = fake
         self.photos = photos
         self.budget = Budget(db)
         self.today = today()
-        self.used_addresses: set[tuple[str, str]] = set()
+        self.used_addresses: set[str] = set()  # address_key values
         self.used_names: set[tuple[str, str]] = set()
         self.phone_suffixes = iter(rng.sample(range(100), 100))
         self.services: dict[str, Service] = {}
@@ -364,7 +303,7 @@ class Generator:
 
     def person(self) -> tuple[str, str]:
         while True:
-            name = (self.rng.choice(FIRST_NAMES), self.rng.choice(LAST_NAMES))
+            name = (self.fake.first_name(), self.fake.last_name())
             if name not in self.used_names:
                 self.used_names.add(name)
                 return name
@@ -385,12 +324,11 @@ class Generator:
     def address(self) -> tuple[str, Town, float, float]:
         town = self.rng.choice(TOWNS)
         while True:
-            root = self.rng.choice(STREET_ROOTS)
-            street = (
-                f"{self.rng.randint(2, 980)} {root} {self.rng.choice(STREET_SUFFIXES)}"
-            )
-            if (street, town.name) not in self.used_addresses:
-                self.used_addresses.add((street, town.name))
+            street = f"{self.rng.randint(2, 980)} {self.fake.street_name()}"
+            # The same key the API uses, so "Oak Street" and "Oak St" clash here too.
+            key = address_key(street, None, town.name, STATE, town.postal_code)
+            if key not in self.used_addresses:
+                self.used_addresses.add(key)
                 break
         return street, town, *self.coords(town)
 
@@ -454,11 +392,7 @@ class Generator:
             customer = Customer(
                 first_name=first,
                 last_name=last,
-                company_name=(
-                    f"{self.rng.choice(COMPANY_WORDS)} {self.rng.choice(COMPANY_KINDS)}"
-                    if commercial
-                    else None
-                ),
+                company_name=(self.fake.company() if commercial else None),
                 customer_type=(
                     CustomerType.commercial if commercial else CustomerType.residential
                 ),
@@ -508,15 +442,16 @@ class Generator:
                         is_primary=True,
                     )
                 )
-        domains = ["example.com", "example.net", "example.org"]
         for customer in customers:
             if not self.budget.take(CustomerContact):
                 break
             handle = f"{customer.first_name}.{customer.last_name}".lower()
+            handle = "".join(c for c in handle if c.isalnum() or c == ".")
             customer.contacts.append(
                 CustomerContact(
                     kind=ContactKind.email,
-                    value=f"{handle}@{self.rng.choice(domains)}",
+                    # safe_domain_name: example.com, .net or .org only.
+                    value=f"{handle}@{self.fake.safe_domain_name()}",
                     is_primary=True,
                 )
             )
@@ -1250,7 +1185,11 @@ def seed(
             "database, so it never mixes with real records."
         )
     rng = random.Random(random_seed)
-    gen = Generator(db, rng, photos)
+    fake = Faker("en_US")
+    # Faker has its own random generator; seed it from ours so one number
+    # repeats everything.
+    fake.seed_instance(rng.getrandbits(64))
+    gen = Generator(db, rng, fake, photos)
     gen.add_staff()
     gen.add_services()
     people = gen.add_customers(customers)

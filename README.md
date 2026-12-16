@@ -54,8 +54,9 @@ docker compose exec tracking python -m app.seed you@example.com   # asks for you
   hardscape projects, four staff logins and demo photos. Tracking gets five vehicles,
   a trip for each recent job and GPS positions.
 - **No table gets more than 100 rows.**
-- Everything is invented: names, `@example.com` emails, `555-01xx` phone numbers and
-  made-up streets in towns around Burlington, VT, each with its own address and map
+- Everything is invented: names, companies, streets and `@example.com` emails come from
+  [Faker](https://faker.readthedocs.io/), phone numbers use the fictional `555-01xx` range, and
+  the streets are placed in towns around Burlington, VT, each with its own address and map
   coordinates. The newest storm's work is left unbilled and partly under way, so there
   is something to invoice and dispatch.
 - Both commands refuse to run if there is data already (any customer in the CRM, any
