@@ -157,14 +157,26 @@ Diagram of every table and how they connect: [docs/ERD.md](docs/ERD.md).
     applies whatever the depth.
   - Preview a price with `GET /agreements/{id}/price?service_id=..&depth_in=..`.
 
-**Snow events and jobs**
+**Jobs and snow events**
 
-- `snow_events`: name, start and end time, snowfall, notes.
-  `POST /snow-events/{id}/jobs` schedules jobs for many properties at once.
-- `jobs`: property, agreement (picked automatically when the property has exactly one
-  active agreement), snow event, scheduled/started/completed times, measured depth,
-  work notes and internal notes. Statuses: `scheduled`, `in_progress`, `completed`,
-  `cancelled`.
+- `jobs`: a **job type**, property, agreement (picked automatically when the property
+  has exactly one active agreement), scheduled/started/completed times, work notes and
+  internal notes. Statuses: `scheduled`, `in_progress`, `completed`, `cancelled`.
+  Types: `snow`, `excavation`, `retaining_wall`, `hardscape`, `land_clearing`,
+  `grading`, `hauling`, `other`. Filter with `GET /jobs?job_type=..`.
+- Type-specific details, one table per type, sent and returned as an object named
+  after the type (`"snow": {...}`); only the job's own type is accepted, and every
+  field is optional. Changing a job's type drops the old type's details.
+  - `job_snow_details` (`snow`): snow event (the storm), measured depth, visit number
+    within the storm, salt used (lbs), ice present.
+  - `job_excavation_details` (`excavation`): purpose, Dig Safe ticket, length, width
+    and depth (ft), volume (cu yd), soil type (topsoil, clay, sand, gravel, ledge,
+    mixed), haul-off loads.
+  - `job_retaining_wall_details` (`retaining_wall`): length and height (ft), material
+    (segmental block, natural stone, boulder, poured concrete, timber), block product,
+    block count, cap, drain pipe, geogrid layers, engineered.
+- `snow_events`: a storm: name, start and end time, snowfall, notes. Snow jobs point
+  to it. `POST /snow-events/{id}/jobs` schedules snow jobs for many properties at once.
 - `job_items`: services performed, with quantities and prices. Leave the price out and
   it is priced from the agreement using the measured depth (or else the event's
   snowfall). `POST /jobs/{id}/reprice` recalculates after the depth changes.
