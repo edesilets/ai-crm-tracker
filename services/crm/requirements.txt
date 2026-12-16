@@ -7,3 +7,4 @@ pydantic[email]==2.10.4
 python-multipart==0.0.20
 pillow==11.0.0
 tzdata==2024.2
+faker==40.69.0

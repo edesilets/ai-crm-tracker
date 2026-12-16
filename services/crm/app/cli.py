@@ -2,6 +2,7 @@
 
 docker compose exec crm python -m app.cli create-user you@example.com "Name" --admin
 docker compose exec crm python -m app.cli set-password you@example.com
+docker compose exec crm python -m app.cli seed-demo
 """
 
 import argparse
@@ -59,6 +60,25 @@ def set_password(args: argparse.Namespace) -> None:
     print(f"Password updated for {user.email}")
 
 
+def seed_demo(args: argparse.Namespace) -> None:
+    from .seed import SeedError, seed
+
+    with SessionLocal() as db:
+        try:
+            counts = seed(
+                db,
+                customers=args.customers,
+                random_seed=args.random_seed,
+                photos=not args.no_photos,
+            )
+        except SeedError as exc:
+            sys.exit(str(exc))
+        db.commit()
+    print("Added demo data. Rows per table now:")
+    for table, count in counts.items():
+        print(f"  {table:<22} {count}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(required=True)
@@ -74,6 +94,22 @@ def main() -> None:
     p.add_argument("email")
     p.add_argument("--password-stdin", action="store_true")
     p.set_defaults(func=set_password)
+
+    p = sub.add_parser(
+        "seed-demo",
+        help="Fill an empty CRM with made-up data for testing and demos",
+        description="Adds made-up customers, properties, quotes, agreements, snow "
+        "events, jobs, invoices, payments and photos. At most 100 rows per table. "
+        "Refuses to run if the CRM already has customers.",
+    )
+    p.add_argument(
+        "--customers", type=int, default=60, help="Customers to add (1-100, default 60)"
+    )
+    p.add_argument(
+        "--random-seed", type=int, help="Same number, same data (default: random)"
+    )
+    p.add_argument("--no-photos", action="store_true", help="Skip demo photo files")
+    p.set_defaults(func=seed_demo)
 
     args = parser.parse_args()
     args.func(args)
