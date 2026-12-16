@@ -8,6 +8,7 @@ The schema in that database is dropped and rebuilt from the migrations.
 """
 
 import importlib.util
+import itertools
 import os
 from datetime import date, timedelta
 from pathlib import Path
@@ -135,13 +136,16 @@ def make_customer(api):
 
 @pytest.fixture
 def make_property(api, make_customer):
+    """Each property gets its own street number, since addresses are unique."""
+    numbers = itertools.count(12)
+
     def make(customer_id: int | None = None, **fields) -> dict:
         if customer_id is None:
             customer_id = make_customer()["id"]
         body = {
             "customer_id": customer_id,
             "name": "Home",
-            "street": "12 Birch Rd",
+            "street": f"{next(numbers)} Birch Rd",
             "city": "Burlington",
             "state": "VT",
             "postal_code": "05401",

@@ -34,7 +34,11 @@ if TYPE_CHECKING:
 
 
 class Customer(TimestampMixin, Base):
-    """A customer account. Service locations are separate Property records."""
+    """A customer account. Service locations are separate Property records.
+
+    A customer can have no properties, one, or many. Customers are never deleted (a
+    database trigger refuses it); set the status to inactive or lost instead.
+    """
 
     __tablename__ = "customers"
 
