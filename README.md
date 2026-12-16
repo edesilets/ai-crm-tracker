@@ -39,6 +39,33 @@ Forgot a password? `docker compose exec crm python -m app.cli set-password you@e
 > fresh with `docker compose down`, then `docker volume rm ai-crm-tracker_pgdata`
 > (this deletes the old data), then `docker compose up --build`.
 
+## Demo data
+
+To try the apps or show them off, fill an **empty** CRM with made-up data:
+
+```bash
+docker compose exec crm python -m app.cli seed-demo
+docker compose exec tracking python -m app.seed you@example.com   # asks for your CRM password
+```
+
+- The CRM gets customers (60 by default, `--customers 1-100`), contacts, properties,
+  quotes, agreements with snowfall-tier prices, the last two winters' snow events, jobs
+  priced from the agreements, callbacks, invoices, payments, activity history, a few
+  hardscape projects, four staff logins and demo photos. Tracking gets five vehicles,
+  a trip for each recent job and GPS positions.
+- **No table gets more than 100 rows.**
+- Everything is invented: names, `@example.com` emails, `555-01xx` phone numbers and
+  made-up streets in towns around Burlington, VT, each with its own address and map
+  coordinates. The newest storm's work is left unbilled and partly under way, so there
+  is something to invoice and dispatch.
+- Both commands refuse to run if there is data already (any customer in the CRM, any
+  vehicle in tracking), so they never mix with real records. To start over, recreate
+  the databases: `docker compose down`, then empty `data/postgres/` (this deletes
+  **all** data, real or not).
+- `--random-seed 42` gives the same data every time. `--no-photos` skips the photo files.
+- The staff logins (`owen@example.com` and so on) have random passwords; set one with
+  `set-password` to log in as them.
+
 ## Folders
 
 ```
@@ -53,11 +80,12 @@ services/
     app/models/       tables, one file per area (customers, properties, pricing, work, billing)
     app/schemas/      request and response shapes
     app/routers/      API endpoints
-    app/cli.py        user admin commands
+    app/cli.py        user admin commands and seed-demo
+    app/seed.py       made-up demo data
     migrations/       Alembic migrations for the crm database
     tests/            pytest suite
   tracking/
-    app/              FastAPI app (auth.py, cache.py for Redis, crm_client.py)
+    app/              FastAPI app (auth.py, cache.py for Redis, crm_client.py, seed.py)
     migrations/       Alembic migrations for the tracking database
 ```
 
