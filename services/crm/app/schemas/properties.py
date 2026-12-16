@@ -19,17 +19,20 @@ Longitude = Annotated[float, Field(ge=-180, le=180)]
 PostalCode = Annotated[str, Field(min_length=1, max_length=20)]
 
 
-class PropertyFields(BaseModel):
-    name: Str200 = Field(description='e.g. "Home" or "Main St lot"')
-    status: PropertyStatus = PropertyStatus.active
-    property_type: PropertyType = PropertyType.residential
+class AddressFields(BaseModel):
     street: Annotated[str, Field(min_length=1, max_length=255)]
-    street2: OptStr255 = None
+    street2: OptStr255 = Field(default=None, description="Apartment, suite or unit")
     city: Str100
     state: Str100
     postal_code: PostalCode
-    latitude: Latitude | None = None
-    longitude: Longitude | None = None
+
+
+class PropertyFields(AddressFields):
+    name: Str200 = Field(description='e.g. "Home" or "Main St lot"')
+    status: PropertyStatus = PropertyStatus.active
+    property_type: PropertyType = PropertyType.residential
+    latitude: Latitude = Field(description="Map location, for route planning")
+    longitude: Longitude
     driveway_length_ft: Annotated[
         Decimal | None, Field(default=None, ge=0, max_digits=8, decimal_places=1)
     ]
@@ -58,6 +61,8 @@ class PropertyUpdate(PatchModel):
         "city",
         "state",
         "postal_code",
+        "latitude",
+        "longitude",
     )
 
     name: Str200 | None = None

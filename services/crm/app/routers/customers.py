@@ -40,7 +40,6 @@ from .common import (
     Limit,
     Offset,
     apply_patch,
-    conflict,
     get_or_404,
     require_exists,
     unprocessable,
@@ -197,30 +196,6 @@ def update_customer(
     apply_patch(load_customer(db, customer_id), data)
     db.commit()
     return load_customer(db, customer_id)
-
-
-@router.delete("/customers/{customer_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_customer(customer_id: int, db: Session = Depends(get_db)):
-    """Only customers with no properties or invoices can be deleted.
-
-    Otherwise set the status to inactive or lost, which keeps their history.
-    """
-    customer = load_customer(db, customer_id)
-    has_records = db.scalar(
-        select(
-            exists().where(Property.customer_id == customer_id)
-            | exists().where(Invoice.customer_id == customer_id)
-        )
-    )
-    if has_records:
-        raise conflict(
-            "Customer has properties or invoices; set the status to inactive "
-            "or lost instead"
-        )
-    db.execute(Activity.__table__.delete().where(Activity.customer_id == customer_id))
-    db.delete(customer)
-    db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/customers/{customer_id}/summary", response_model=CustomerSummary)
