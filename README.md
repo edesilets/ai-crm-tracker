@@ -77,6 +77,8 @@ data/backups/         backups from scripts/backup.sh
 db/init/              creates the crm and tracking databases on first start
 pgadmin/servers.json  pre-registers the Postgres server in pgAdmin
 scripts/backup.sh     backs up both databases and the photos
+scripts/routes_doc.py writes docs/routes.md from the apps' OpenAPI specs
+docs/                 ERD diagrams (ERD.md) and the API route reference (routes.md)
 services/
   crm/
     app/models/       tables, one file per area (customers, properties, pricing, work, billing)
@@ -231,7 +233,16 @@ the CRM. Log a truck's phone or GPS device in with its own login and a `token_na
 
 `GET /customers/{id}/summary` gives counts and totals for everything linked to a customer,
 with links to each list (properties, quotes, agreements, jobs, invoices, payments,
-photos, activities). The full reference is at `/docs`.
+photos, activities). The full reference is at `/docs`, and the same reference is kept in
+[docs/routes.md](docs/routes.md) (every endpoint, parameter and schema of both apps).
+
+`docs/routes.md` is generated from the code. After changing any route or schema,
+regenerate it and commit it with the change (a GitHub check fails when it is stale):
+
+```bash
+pip install -r services/crm/requirements.txt -r services/tracking/requirements.txt
+python scripts/routes_doc.py
+```
 
 ## Security
 

@@ -1,0 +1,19 @@
+# Fails a pull request when docs/routes.md doesn't match the API code.
+# Fix: run `python scripts/routes_doc.py` and commit docs/routes.md.
+name: Routes doc
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r services/crm/requirements.txt -r services/tracking/requirements.txt
+      - run: python scripts/routes_doc.py --check
