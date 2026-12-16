@@ -1,5 +1,5 @@
-# Fails a pull request when docs/routes.md doesn't match the API code.
-# Fix: run `python scripts/routes_doc.py` and commit docs/routes.md.
+# Fails a pull request when documentation/routes.md doesn't match the API code.
+# Fix: run `python scripts/routes_doc.py` and commit documentation/routes.md.
 name: Routes doc
 
 on:

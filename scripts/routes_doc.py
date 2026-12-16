@@ -1,4 +1,4 @@
-"""Write docs/routes.md: every API route, built from the apps' OpenAPI specs.
+"""Write documentation/routes.md: every API route, built from the apps' OpenAPI specs.
 
 The file holds the same information as the /docs pages (http://<host>:8001/docs and
 :8002/docs): each endpoint's method, path, summary, description, login rule,
@@ -6,8 +6,8 @@ parameters, request body and responses, plus every request and response shape.
 
 Run it after any change to a route, a parameter or a schema, and commit the result:
 
-    python scripts/routes_doc.py            # rewrite docs/routes.md
-    python scripts/routes_doc.py --check    # exit 1 if docs/routes.md is out of date
+    python scripts/routes_doc.py            # rewrite documentation/routes.md
+    python scripts/routes_doc.py --check    # exit 1 if the file is out of date
 
 It needs both services' Python packages installed (no database, Redis or Docker):
 
@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "docs" / "routes.md"
+OUTPUT = ROOT / "documentation" / "routes.md"
 
 # Both services name their package `app`, so each spec is read in its own process.
 # The URLs are placeholders: building the spec never connects to anything.
@@ -303,7 +303,7 @@ def main() -> None:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="don't write; exit 1 if docs/routes.md is out of date",
+        help="don't write; exit 1 if documentation/routes.md is out of date",
     )
     args = parser.parse_args()
 
