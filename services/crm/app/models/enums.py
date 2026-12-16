@@ -174,6 +174,37 @@ class BillingMethod(enum.StrEnum):
 # ---------- work ----------
 
 
+class JobType(enum.StrEnum):
+    """What kind of work a job is. Some types carry their own details."""
+
+    snow = "snow"  # details: job_snow_details
+    excavation = "excavation"  # details: job_excavation_details
+    retaining_wall = "retaining_wall"  # details: job_retaining_wall_details
+    hardscape = "hardscape"  # patios, walkways, steps
+    land_clearing = "land_clearing"
+    grading = "grading"
+    hauling = "hauling"  # dump trailer, material delivery
+    other = "other"
+
+
+class SoilType(enum.StrEnum):
+    topsoil = "topsoil"
+    clay = "clay"
+    sand = "sand"
+    gravel = "gravel"
+    ledge = "ledge"  # bedrock
+    mixed = "mixed"
+
+
+class WallMaterial(enum.StrEnum):
+    segmental_block = "segmental_block"
+    natural_stone = "natural_stone"
+    boulder = "boulder"
+    poured_concrete = "poured_concrete"
+    timber = "timber"
+    other = "other"
+
+
 class JobStatus(enum.StrEnum):
     scheduled = "scheduled"
     in_progress = "in_progress"

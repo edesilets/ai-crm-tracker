@@ -15,7 +15,15 @@ from .pricing import (
 )
 from .properties import Property, PropertyPhoto
 from .users import ApiToken, User
-from .work import Job, JobCallback, JobItem, SnowEvent
+from .work import (
+    Job,
+    JobCallback,
+    JobExcavationDetails,
+    JobItem,
+    JobRetainingWallDetails,
+    JobSnowDetails,
+    SnowEvent,
+)
 
 __all__ = [
     "Activity",
@@ -29,7 +37,10 @@ __all__ = [
     "InvoiceItem",
     "Job",
     "JobCallback",
+    "JobExcavationDetails",
     "JobItem",
+    "JobRetainingWallDetails",
+    "JobSnowDetails",
     "Payment",
     "Property",
     "PropertyPhoto",

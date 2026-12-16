@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import BaseModel
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -15,14 +16,19 @@ from ..models import (
     InvoiceState,
     Job,
     JobCallback,
+    JobExcavationDetails,
     JobItem,
+    JobRetainingWallDetails,
+    JobSnowDetails,
     JobStatus,
+    JobType,
     Property,
     PropertyStatus,
     SnowEvent,
 )
 from ..pricing import PricingError, price_service
 from ..schemas.work import (
+    DETAIL_FIELDS,
     CallbackCreate,
     CallbackOut,
     CallbackUpdate,
@@ -33,9 +39,11 @@ from ..schemas.work import (
     JobSiteOut,
     JobUpdate,
     ScheduleEventJobs,
+    SnowDetailsIn,
     SnowEventCreate,
     SnowEventOut,
     SnowEventUpdate,
+    check_details_match_type,
 )
 from .common import (
     Limit,
@@ -127,9 +135,10 @@ def schedule_event_jobs(
     for pid in data.property_ids:
         prop = _open_property(db, pid)
         job = Job(
+            job_type=JobType.snow,
             property_id=prop.id,
-            snow_event_id=event.id,
             scheduled_at=data.scheduled_at,
+            snow=JobSnowDetails(snow_event_id=event.id),
         )
         job.agreement_id = _default_agreement_id(db, prop.id, _job_date(job, event))
         db.add(job)
@@ -142,7 +151,54 @@ def schedule_event_jobs(
 
 
 def _job_query():
-    return select(Job).options(selectinload(Job.items), selectinload(Job.callbacks))
+    return select(Job).options(
+        selectinload(Job.items),
+        selectinload(Job.callbacks),
+        selectinload(Job.snow),
+        selectinload(Job.excavation),
+        selectinload(Job.retaining_wall),
+    )
+
+
+DETAIL_MODELS = {
+    JobType.snow: JobSnowDetails,
+    JobType.excavation: JobExcavationDetails,
+    JobType.retaining_wall: JobRetainingWallDetails,
+}
+
+
+def _set_details(db: Session, job: Job, data: BaseModel | None, patch: bool) -> None:
+    """Create the details row for the job's type, or update it from data.
+
+    Types without a details table ignore this. On create (patch=False) every
+    field in data is used; on patch only the fields that were sent.
+    """
+    model = DETAIL_MODELS.get(job.job_type)
+    if model is None:
+        return
+    field = DETAIL_FIELDS[job.job_type]
+    details = getattr(job, field)
+    if details is None:
+        details = model()
+        setattr(job, field, details)
+    if data is None:
+        return
+    values = data.model_dump(exclude_unset=patch)
+    if isinstance(data, SnowDetailsIn) and values.get("snow_event_id") is not None:
+        require_exists(db, SnowEvent, values["snow_event_id"], "Snow event")
+    for key, value in values.items():
+        setattr(details, key, value)
+
+
+def _change_type(db: Session, job: Job, new_type: JobType) -> None:
+    """Switch a job's type, dropping the old type's details first."""
+    if new_type == job.job_type:
+        return
+    old_field = DETAIL_FIELDS.get(job.job_type)
+    if old_field and getattr(job, old_field) is not None:
+        setattr(job, old_field, None)
+        db.flush()  # delete the old details before the type changes
+    job.job_type = new_type
 
 
 def load_job(db: Session, job_id: int) -> Job:
@@ -248,6 +304,7 @@ def _invoiced(db: Session, job_item_id: int) -> bool:
 def list_jobs(
     customer_id: int | None = None,
     property_id: int | None = None,
+    job_type: JobType | None = None,
     snow_event_id: int | None = None,
     agreement_id: int | None = None,
     status_: JobStatus | None = Query(None, alias="status"),
@@ -262,8 +319,10 @@ def list_jobs(
         stmt = stmt.where(Job.customer_id == customer_id)
     if property_id is not None:
         stmt = stmt.where(Job.property_id == property_id)
+    if job_type is not None:
+        stmt = stmt.where(Job.job_type == job_type)
     if snow_event_id is not None:
-        stmt = stmt.where(Job.snow_event_id == snow_event_id)
+        stmt = stmt.where(Job.snow.has(JobSnowDetails.snow_event_id == snow_event_id))
     if agreement_id is not None:
         stmt = stmt.where(Job.agreement_id == agreement_id)
     if status_ is not None:
@@ -282,10 +341,12 @@ def list_jobs(
 )
 def create_job(data: JobCreate, db: Session = Depends(get_db)):
     prop = _open_property(db, data.property_id)
-    event = None
-    if data.snow_event_id is not None:
-        event = require_exists(db, SnowEvent, data.snow_event_id, "Snow event")
-    job = Job(**data.model_dump(exclude={"items"}))
+    job = Job(
+        **data.model_dump(exclude={"items", *DETAIL_FIELDS.values()}),
+    )
+    field = DETAIL_FIELDS.get(data.job_type)
+    _set_details(db, job, getattr(data, field) if field else None, patch=False)
+    event = db.get(SnowEvent, job.snow_event_id) if job.snow_event_id else None
     if data.agreement_id is None:
         job.agreement_id = _default_agreement_id(db, prop.id, _job_date(job, event))
     else:
@@ -308,6 +369,7 @@ def job_site(job_id: int, db: Session = Depends(get_db)):
     prop = db.get(Property, job.property_id)
     return JobSiteOut(
         job_id=job.id,
+        job_type=job.job_type,
         status=job.status,
         customer_id=prop.customer_id,
         property_id=prop.id,
@@ -323,13 +385,23 @@ def job_site(job_id: int, db: Session = Depends(get_db)):
 
 @router.patch("/jobs/{job_id}", response_model=JobOut, tags=["jobs"])
 def update_job(job_id: int, data: JobUpdate, db: Session = Depends(get_db)):
-    """Edit times, depth, notes or links. Use /start, /complete, /cancel for status."""
+    """Edit type, times, notes, links or type details.
+
+    Use /start, /complete, /cancel for status.
+    """
     job = load_job(db, job_id)
     if "agreement_id" in data.model_fields_set:
         _check_agreement(db, job.property_id, data.agreement_id)
-    if data.snow_event_id is not None:
-        require_exists(db, SnowEvent, data.snow_event_id, "Snow event")
-    apply_patch(job, data)
+    new_type = data.job_type or job.job_type
+    try:
+        check_details_match_type(data, new_type)
+    except ValueError as exc:
+        raise unprocessable(str(exc)) from exc
+    if data.job_type is not None:
+        _change_type(db, job, data.job_type)
+    apply_patch(job, data, exclude={"job_type", *DETAIL_FIELDS.values()})
+    field = DETAIL_FIELDS.get(job.job_type)
+    _set_details(db, job, getattr(data, field) if field else None, patch=True)
     db.commit()
     return load_job(db, job_id)
 
@@ -361,7 +433,9 @@ def complete_job(
     job.completed_at = data.completed_at or datetime.now(UTC)
     job.started_at = job.started_at or job.completed_at
     if data.measured_depth_in is not None:
-        job.measured_depth_in = data.measured_depth_in
+        if job.snow is None:
+            raise unprocessable("measured_depth_in is only for snow jobs")
+        job.snow.measured_depth_in = data.measured_depth_in
     if data.work_notes is not None:
         job.work_notes = data.work_notes
     db.commit()

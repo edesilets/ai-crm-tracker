@@ -36,6 +36,9 @@ def test_snow_event_schedules_jobs_and_prices_by_snowfall(
     )
     assert len(jobs) == 2
     assert all(j["status"] == "scheduled" and j["agreement_id"] for j in jobs)
+    assert all(j["job_type"] == "snow" for j in jobs)
+    assert all(j["snow"]["snow_event_id"] == event["id"] for j in jobs)
+    assert all(j["excavation"] is None for j in jobs)
     assert len(ok(api.get("/jobs", params={"snow_event_id": event["id"]}))) == 2
 
     job = jobs[0]
@@ -56,25 +59,112 @@ def test_snow_event_schedules_jobs_and_prices_by_snowfall(
     ok(api.post(f"/jobs/{job['id']}/start"))
     job = ok(api.post(f"/jobs/{job['id']}/complete", json={"measured_depth_in": "13"}))
     assert job["status"] == "completed"
+    assert job["snow"]["measured_depth_in"] == "13.00"
     job = ok(api.post(f"/jobs/{job['id']}/reprice"))
     assert job["total"] == "90.00"
 
     site = ok(api.get(f"/jobs/{job['id']}/site"))
     assert site["customer_id"] == c["id"]
     assert site["latitude"] == 44.47
+    assert site["job_type"] == "snow"
+
+
+def test_job_types_carry_their_own_details(api, make_property):
+    p = make_property()
+    wall = ok(
+        api.post(
+            "/jobs",
+            json={
+                "job_type": "retaining_wall",
+                "property_id": p["id"],
+                "retaining_wall": {
+                    "length_ft": "40",
+                    "height_ft": "3.5",
+                    "material": "segmental_block",
+                    "block_count": 180,
+                    "has_drain_pipe": True,
+                },
+            },
+        ),
+        201,
+    )
+    assert wall["retaining_wall"]["height_ft"] == "3.50"
+    assert wall["retaining_wall"]["block_count"] == 180
+    assert wall["snow"] is None and wall["excavation"] is None
+
+    # Details for another type are refused.
+    r = api.post(
+        "/jobs",
+        json={
+            "job_type": "excavation",
+            "property_id": p["id"],
+            "snow": {"measured_depth_in": "4"},
+        },
+    )
+    assert r.status_code == 422
+    r = api.patch(f"/jobs/{wall['id']}", json={"excavation": {"depth_ft": "2"}})
+    assert r.status_code == 422
+
+    # Typed jobs always have a details object, even when nothing is filled in.
+    dig = ok(
+        api.post("/jobs", json={"job_type": "excavation", "property_id": p["id"]}), 201
+    )
+    assert dig["excavation"]["dig_safe_ticket"] is None
+
+    # PATCH changes only the detail fields sent.
+    dig = ok(
+        api.patch(
+            f"/jobs/{dig['id']}",
+            json={
+                "excavation": {"dig_safe_ticket": "20261216-0042", "soil_type": "ledge"}
+            },
+        )
+    )
+    dig = ok(api.patch(f"/jobs/{dig['id']}", json={"excavation": {"depth_ft": "6"}}))
+    assert dig["excavation"]["dig_safe_ticket"] == "20261216-0042"
+    assert dig["excavation"]["soil_type"] == "ledge"
+    assert dig["excavation"]["depth_ft"] == "6.00"
+
+    # Changing the type drops the old details and starts the new ones.
+    moved = ok(
+        api.patch(
+            f"/jobs/{dig['id']}",
+            json={"job_type": "retaining_wall", "retaining_wall": {"length_ft": "12"}},
+        )
+    )
+    assert moved["job_type"] == "retaining_wall"
+    assert moved["excavation"] is None
+    assert moved["retaining_wall"]["length_ft"] == "12.00"
+
+    plain = ok(
+        api.post("/jobs", json={"job_type": "hardscape", "property_id": p["id"]}), 201
+    )
+    assert plain["snow"] is plain["excavation"] is plain["retaining_wall"] is None
+    r = api.post(f"/jobs/{plain['id']}/complete", json={"measured_depth_in": "3"})
+    assert r.status_code == 422
+
+    walls = ok(api.get("/jobs", params={"job_type": "retaining_wall"}))
+    assert {j["id"] for j in walls} == {wall["id"], dig["id"]}
+    history = ok(api.get("/reports/jobs", params={"job_type": "hardscape"}))
+    assert [row["job_id"] for row in history] == [plain["id"]]
 
 
 def test_job_without_agreement_needs_a_price(api, make_property, services):
     p = make_property()
     r = api.post(
         "/jobs",
-        json={"property_id": p["id"], "items": [{"service_id": services["shoveling"]}]},
+        json={
+            "job_type": "snow",
+            "property_id": p["id"],
+            "items": [{"service_id": services["shoveling"]}],
+        },
     )
     assert r.status_code == 422
     job = ok(
         api.post(
             "/jobs",
             json={
+                "job_type": "hauling",
                 "property_id": p["id"],
                 "items": [
                     {
@@ -94,11 +184,12 @@ def test_job_without_agreement_needs_a_price(api, make_property, services):
     assert api.post(f"/jobs/{job['id']}/start").status_code == 409
 
 
-def completed_job(api, property_id, service_id, price="100") -> dict:
+def completed_job(api, property_id, service_id, price="100", job_type="other") -> dict:
     job = ok(
         api.post(
             "/jobs",
             json={
+                "job_type": job_type,
                 "property_id": property_id,
                 "scheduled_at": now_iso(),
                 "items": [{"service_id": service_id, "unit_price": price}],
