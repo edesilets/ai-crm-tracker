@@ -15,6 +15,7 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
 from .. import storage
+from ..addresses import address_key
 from ..db import get_db
 from ..models import (
     Agreement,
@@ -30,6 +31,7 @@ from ..models import (
     User,
 )
 from ..schemas.properties import (
+    AddressFields,
     PhotoOut,
     PhotoUpdate,
     PropertyCreate,
@@ -89,12 +91,51 @@ def list_properties(
     return db.scalars(stmt.limit(limit).offset(offset)).all()
 
 
+def _find_by_address(db: Session, address: AddressFields) -> Property | None:
+    key = address_key(
+        address.street,
+        address.street2,
+        address.city,
+        address.state,
+        address.postal_code,
+    )
+    return db.scalar(select(Property).where(Property.address_key == key))
+
+
+def _check_address_free(db: Session, prop: Property) -> None:
+    """409 if another property already has this address."""
+    prop.refresh_address_key()
+    other = db.scalar(
+        select(Property.id).where(
+            Property.address_key == prop.address_key, Property.id != prop.id
+        )
+    )
+    if other is not None:
+        raise conflict(f"Property {other} already has this address")
+
+
+@router.get("/properties/by-address", response_model=PropertyOut)
+def get_property_by_address(
+    address: AddressFields = Depends(), db: Session = Depends(get_db)
+):
+    """Find the property at an address (spelling and abbreviations are ignored).
+
+    404 if there is none. Use it before creating a property.
+    """
+    prop = _find_by_address(db, address)
+    if prop is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No property at this address")
+    return prop
+
+
 @router.post(
     "/properties", response_model=PropertyOut, status_code=status.HTTP_201_CREATED
 )
 def create_property(data: PropertyCreate, db: Session = Depends(get_db)):
+    """Add a property. 409 if one already exists at the address."""
     require_exists(db, Customer, data.customer_id, "Customer")
     prop = Property(**data.model_dump())
+    _check_address_free(db, prop)
     db.add(prop)
     db.commit()
     db.refresh(prop)
@@ -111,7 +152,9 @@ def update_property(
     property_id: int, data: PropertyUpdate, db: Session = Depends(get_db)
 ):
     prop = get_or_404(db, Property, property_id)
-    apply_patch(prop, data)
+    with db.no_autoflush:
+        apply_patch(prop, data)
+        _check_address_free(db, prop)
     db.commit()
     db.refresh(prop)
     return prop

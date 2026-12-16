@@ -101,6 +101,8 @@ Diagram of every table and how they connect: [docs/ERD.md](docs/ERD.md).
   `active`, `inactive`, `lost`), preferred contact method (phone/text/email), lead source,
   first-contacted and follow-up dates, billing address, billing terms (due on receipt,
   net 15/30/45/60, prepaid, other), notes.
+  - Customers are **never deleted** (a database trigger refuses it); set the status to
+    `inactive` or `lost` instead.
   - Status is set by staff. Sending a quote moves a lead to `quoted`; accepting one moves
     the customer to `active`.
   - Two values are **calculated** on every read: `unpaid_balance` (owed on issued
@@ -112,10 +114,15 @@ Diagram of every table and how they connect: [docs/ERD.md](docs/ERD.md).
 
 **Properties and photos**
 
-- `properties`: one customer can have many. Name, address, type (residential, commercial,
-  mixed, other), map coordinates, driveway length and surface, size category, service
-  difficulty, estimated service time, access instructions, parking restrictions, snow
-  storage locations, hazards, special instructions, notes, active/inactive.
+- `properties`: a customer can have none, one or many; each property belongs to one
+  customer. **One property per address**: the street, unit, city, state and ZIP are
+  normalized (case, punctuation, abbreviations such as Road/Rd, ZIP+4) and must be unique,
+  so adding an address that already exists returns 409 with the existing property's ID.
+  `GET /properties/by-address` finds it first. **Latitude and longitude are required**,
+  for route planning. Name, type (residential, commercial, mixed, other), driveway length
+  and surface, size category, service difficulty, estimated service time, access
+  instructions, parking restrictions, snow storage locations, hazards, special
+  instructions, notes, active/inactive.
 - `property_photos`: many per property, optionally tied to a job. Category (general,
   before service, after service, hazard, damage, other), caption, description, original
   file name, upload date and photo date (read from the camera data when present). The

@@ -103,12 +103,15 @@ erDiagram
     properties {
         int id PK
         int customer_id FK
+        string address_key UK "normalized address"
         string name
         string street
+        string street2
         string city
+        string state
         string postal_code
-        float latitude
-        float longitude
+        float latitude "required"
+        float longitude "required"
         string property_type
         string driveway_surface
         string service_difficulty
@@ -282,6 +285,12 @@ erDiagram
 
 ## Notes
 
+- **Customers and properties:** a customer has no properties, one, or many; each
+  property belongs to exactly one customer. Customers are never deleted (a database
+  trigger refuses it), so set the status to `inactive` or `lost` instead.
+- **One property per address:** `properties.address_key` is the street, unit, city, state
+  and ZIP normalized for case, punctuation, spacing, common abbreviations and ZIP+4, and
+  it is unique. Every property has `latitude` and `longitude` for route planning.
 - **Across the two databases** there are no foreign keys. `trips.job_id`, `property_id`
   and `customer_id` hold CRM IDs, which the tracking app checks through the CRM API when a
   trip is created. The job site address is copied onto the trip.

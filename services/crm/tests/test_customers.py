@@ -1,3 +1,9 @@
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+from app.db import engine
+
 from .conftest import ok
 
 
@@ -75,17 +81,32 @@ def test_search(api, make_customer, make_property):
     assert len(ok(api.get("/properties", params={"postal_code": "0545"}))) == 1
 
 
-def test_update_and_delete(api, make_customer, make_property):
+def test_update_and_never_delete(api, make_customer):
     c = make_customer()
     updated = ok(api.patch(f"/customers/{c['id']}", json={"status": "inactive"}))
     assert updated["status"] == "inactive"
     assert api.patch(f"/customers/{c['id']}", json={"status": None}).status_code == 422
 
-    make_property(c["id"])
-    assert api.delete(f"/customers/{c['id']}").status_code == 409
-    lone = make_customer()
-    ok(api.delete(f"/customers/{lone['id']}"), 204)
-    assert api.get(f"/customers/{lone['id']}").status_code == 404
+    # No delete endpoint, and the database refuses a delete too.
+    assert api.delete(f"/customers/{c['id']}").status_code == 405
+    with (
+        pytest.raises(DBAPIError, match="cannot be deleted"),
+        engine.begin() as conn,
+    ):
+        conn.execute(text("DELETE FROM customers WHERE id = :id"), {"id": c["id"]})
+    ok(api.get(f"/customers/{c['id']}"))
+
+
+def test_customer_with_none_one_or_many_properties(api, make_customer, make_property):
+    none, one, many = make_customer(), make_customer(), make_customer()
+    make_property(one["id"])
+    make_property(many["id"])
+    make_property(many["id"], name="Cabin")
+
+    def count(c):
+        return len(ok(api.get("/properties", params={"customer_id": c["id"]})))
+
+    assert [count(none), count(one), count(many)] == [0, 1, 2]
 
 
 def test_activities_and_follow_ups(api, make_customer, make_property):

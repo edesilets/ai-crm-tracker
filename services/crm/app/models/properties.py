@@ -12,9 +12,11 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from ..addresses import address_key
 from ..db import Base, TimestampMixin, enum_column
 from .enums import (
     Difficulty,
@@ -32,7 +34,11 @@ if TYPE_CHECKING:
 
 
 class Property(TimestampMixin, Base):
-    """A service location with its own operational profile."""
+    """A service location with its own operational profile.
+
+    Each address is one property: address_key (the normalized address) is unique.
+    Every property has map coordinates for route planning.
+    """
 
     __tablename__ = "properties"
     __table_args__ = (
@@ -52,6 +58,8 @@ class Property(TimestampMixin, Base):
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("customers.id", ondelete="RESTRICT"), index=True
     )
+    # Normalized street|street2|city|state|ZIP, set from the address on every save.
+    address_key: Mapped[str] = mapped_column(String(800), unique=True)
     name: Mapped[str] = mapped_column(String(200))  # e.g. "Home", "Main St lot"
     status: Mapped[PropertyStatus] = mapped_column(
         enum_column(PropertyStatus, "property_status"),
@@ -67,8 +75,8 @@ class Property(TimestampMixin, Base):
     city: Mapped[str] = mapped_column(String(100), index=True)
     state: Mapped[str] = mapped_column(String(100))
     postal_code: Mapped[str] = mapped_column(String(20), index=True)
-    latitude: Mapped[float | None]
-    longitude: Mapped[float | None]
+    latitude: Mapped[float]
+    longitude: Mapped[float]
 
     driveway_length_ft: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
     driveway_surface: Mapped[SurfaceType | None] = mapped_column(
@@ -92,6 +100,17 @@ class Property(TimestampMixin, Base):
     customer: Mapped["Customer"] = relationship(back_populates="properties")
     agreements: Mapped[list["Agreement"]] = relationship(back_populates="property")
     photos: Mapped[list["PropertyPhoto"]] = relationship(back_populates="property")
+
+    def refresh_address_key(self) -> None:
+        self.address_key = address_key(
+            self.street, self.street2, self.city, self.state, self.postal_code
+        )
+
+
+@event.listens_for(Property, "before_insert")
+@event.listens_for(Property, "before_update")
+def _set_address_key(_mapper, _connection, prop: Property) -> None:
+    prop.refresh_address_key()
 
 
 class PropertyPhoto(TimestampMixin, Base):
