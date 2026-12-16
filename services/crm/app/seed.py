@@ -14,6 +14,7 @@ agreements, completed jobs are invoiced, and payments never exceed a balance.
 """
 
 import io
+import itertools
 import random
 import secrets
 import uuid
@@ -54,8 +55,12 @@ from .models import (
     InvoiceState,
     Job,
     JobCallback,
+    JobExcavationDetails,
     JobItem,
+    JobRetainingWallDetails,
+    JobSnowDetails,
     JobStatus,
+    JobType,
     LeadSource,
     Payment,
     PaymentMethod,
@@ -72,8 +77,10 @@ from .models import (
     ServiceCategory,
     SizeCategory,
     SnowEvent,
+    SoilType,
     SurfaceType,
     User,
+    WallMaterial,
 )
 from .pricing import PricingError, price_service
 from .security import hash_password
@@ -137,13 +144,28 @@ EXTRA_SERVICES = [
         "42",
     ),
 ]
-HARDSCAPE_PROJECTS = [
-    ("Paver patio", "Paver patio installation", "1"),
-    ("Retaining wall", "Retaining wall", "1"),
-    ("Front walkway", "Walkway installation", "1"),
-    ("Backyard regrade", "Land grading", "6"),
-    ("Lot clearing", "Land clearing", "10"),
-    ("Driveway base prep", "Site preparation", "8"),
+# Hardscape and land projects: (title, main service, quantity, job type).
+PROJECTS = [
+    ("Paver patio", "Paver patio installation", "1", JobType.hardscape),
+    ("Front walkway", "Walkway installation", "1", JobType.hardscape),
+    ("Retaining wall", "Retaining wall", "1", JobType.retaining_wall),
+    ("Garden wall", "Retaining wall", "1", JobType.retaining_wall),
+    ("Foundation dig", "Excavation", "14", JobType.excavation),
+    ("Driveway base prep", "Site preparation", "8", JobType.excavation),
+    ("Backyard regrade", "Land grading", "6", JobType.grading),
+    ("Lot clearing", "Land clearing", "10", JobType.land_clearing),
+    ("Stone delivery", "Crushed stone delivery", "14", JobType.hauling),
+    ("Mulch delivery", "Mulch delivery", "8", JobType.hauling),
+]
+EXCAVATION_PURPOSES = {
+    "Foundation dig": ["Garage foundation", "House addition footing", "Shed pad"],
+    "Driveway base prep": ["Driveway base", "Parking area expansion"],
+}
+WALL_BLOCKS = [
+    "Segmental block, charcoal blend",
+    "Segmental block, tan/brown blend",
+    "Split-face block, gray",
+    "Tumbled block, sandstone color",
 ]
 
 HAZARDS = [
@@ -291,6 +313,9 @@ class Generator:
         self.home_town: dict[Customer, Town] = {}
         self.agreements: list[Agreement] = []
         self.quote_of: dict[Agreement, Quote] = {}
+        self.project_of: dict[Agreement, tuple[str, JobType]] = {}
+        # Projects are dealt in turn (shuffled), so every kind of job shows up.
+        self.projects = itertools.cycle(rng.sample(PROJECTS, len(PROJECTS)))
         self.quoted_customers: set[Customer] = set()
 
     # ----- small pieces -----
@@ -562,21 +587,22 @@ class Generator:
             )
         return items
 
-    def _hardscape_items(self) -> tuple[str, list[dict]]:
-        title, service_name, qty = self.rng.choice(HARDSCAPE_PROJECTS)
+    def _hardscape_items(self) -> tuple[str, JobType, list[dict]]:
+        title, service_name, qty, job_type = next(self.projects)
         service = self.services[service_name]
         rate = service.default_rate or Decimal(self.rng.choice([95, 110, 125]))
         rate = money(rate * Decimal(str(self.rng.uniform(0.8, 1.3))))
         items = [{"service": service, "rate": rate, "quantity": Decimal(qty)}]
-        if self.chance(0.5):
+        stone = self.services["Crushed stone delivery"]
+        if service != stone and job_type != JobType.hauling and self.chance(0.5):
             items.append(
                 {
-                    "service": self.services["Crushed stone delivery"],
+                    "service": stone,
                     "rate": self.services["Crushed stone delivery"].default_rate,
                     "quantity": Decimal(self.rng.randint(4, 18)),
                 }
             )
-        return title, items
+        return title, job_type, items
 
     def add_quotes_and_agreements(self, properties: list[Property]) -> None:
         status_for = {
@@ -592,9 +618,13 @@ class Generator:
             customer = prop.customer
             if customer.status == CustomerStatus.lead and self.chance(0.5):
                 continue
-            hardscape = self.chance(0.2)
+            # Accepted quotes lean to land work so every project type gets a job.
+            hardscape = self.chance(
+                0.35 if customer.status == CustomerStatus.active else 0.2
+            )
+            job_type = JobType.snow
             if hardscape:
-                title, items = self._hardscape_items()
+                title, job_type, items = self._hardscape_items()
             else:
                 title, items = "Snow removal", self._snow_items(prop)
             tiers = sum(len(i.get("tiers", ())) for i in items)
@@ -676,10 +706,13 @@ class Generator:
                 self.budget.take(AgreementPrice, len(items))
                 self.budget.take(AgreementPriceTier, tiers)
                 self.db.flush()  # the agreement needs the quote's id
-                self._agreement(quote, items, hardscape, activation, decided)
+                agreement = self._agreement(
+                    quote, items, hardscape, activation, decided
+                )
+                self.project_of[agreement] = (title, job_type)
         self.db.flush()
 
-    def _agreement(self, quote, items, hardscape, activation, accepted_on) -> None:
+    def _agreement(self, quote, items, hardscape, activation, accepted_on) -> Agreement:
         prop = quote.property
         inactive = prop.customer.status == CustomerStatus.inactive
         if hardscape:
@@ -730,6 +763,7 @@ class Generator:
         self.db.add(agreement)
         self.agreements.append(agreement)
         self.quote_of[agreement] = quote
+        return agreement
 
     def add_snow_events(self) -> list[SnowEvent]:
         events = []
@@ -819,10 +853,25 @@ class Generator:
                 Decimal("0.1")
             ),
         )
+        on_site = status in (JobStatus.completed, JobStatus.in_progress)
+        salted = any(
+            p.service_id == self.services["Salting"].id for p in agreement.prices
+        )
         job = Job(
+            job_type=JobType.snow,
             property=agreement.property,
             agreement=agreement,
-            snow_event=event,
+            snow=JobSnowDetails(
+                snow_event=event,
+                measured_depth_in=depth if on_site else None,
+                visit_number=1,
+                salt_lbs=(
+                    Decimal(self.rng.randrange(50, 400, 25))
+                    if on_site and salted
+                    else None
+                ),
+                ice_present=self.chance(0.3) if on_site else None,
+            ),
             status=status,
             scheduled_at=when,
             started_at=when
@@ -831,11 +880,6 @@ class Generator:
             completed_at=(
                 when + timedelta(minutes=minutes)
                 if status == JobStatus.completed
-                else None
-            ),
-            measured_depth_in=(
-                depth
-                if status in (JobStatus.completed, JobStatus.in_progress)
                 else None
             ),
             work_notes=(
@@ -885,7 +929,9 @@ class Generator:
                 break
             done = agreement.status == AgreementStatus.ended
             start = local_dt(agreement.start_date, 7, 30)
+            title, job_type = self.project_of[agreement]
             job = Job(
+                job_type=job_type,
                 property=agreement.property,
                 agreement=agreement,
                 status=JobStatus.completed if done else JobStatus.scheduled,
@@ -899,6 +945,7 @@ class Generator:
                 ),
                 created_at=agreement.created_at,
             )
+            self._add_details(job, title)
             self.db.add(job)
             if done:
                 for price in agreement.prices:
@@ -912,8 +959,53 @@ class Generator:
         self.db.flush()
         return jobs
 
+    def _add_details(self, job: Job, title: str) -> None:
+        """The type-specific details of an excavation or retaining wall job."""
+        rng = self.rng
+        if job.job_type == JobType.excavation:
+            length = Decimal(rng.randrange(12, 60, 2))
+            width = Decimal(rng.randrange(8, 30, 2))
+            depth = Decimal(rng.choice(["1.5", "2", "3", "4", "6"]))
+            yards = (length * width * depth / 27).quantize(CENTS)
+            job.excavation = JobExcavationDetails(
+                purpose=rng.choice(EXCAVATION_PURPOSES[title]),
+                # Made-up ticket number in the style of a Dig Safe ticket.
+                dig_safe_ticket=f"{job.scheduled_at:%Y%m}{rng.randint(10000, 99999)}",
+                length_ft=length,
+                width_ft=width,
+                depth_ft=depth,
+                volume_cu_yd=yards,
+                soil_type=rng.choice(list(SoilType)),
+                haul_off_loads=max(1, int(yards / 10)),
+            )
+        elif job.job_type == JobType.retaining_wall:
+            length = Decimal(rng.randrange(16, 120, 4))
+            height = Decimal(rng.choice(["2", "2.5", "3", "4", "5", "6"]))
+            material = rng.choice(
+                [WallMaterial.segmental_block] * 3
+                + [WallMaterial.natural_stone, WallMaterial.boulder]
+            )
+            block = material == WallMaterial.segmental_block
+            job.retaining_wall = JobRetainingWallDetails(
+                length_ft=length,
+                height_ft=height,
+                material=material,
+                block_product=rng.choice(WALL_BLOCKS) if block else None,
+                # About 1.5 blocks per square foot of wall face.
+                block_count=int(length * height * Decimal("1.5")) if block else None,
+                has_cap=block and rng.random() < 0.8,
+                has_drain_pipe=True,
+                # Taller walls need geogrid and a stamped design.
+                geogrid_layers=int(height // 2) if height >= 4 else 0,
+                engineered=height >= 5,
+            )
+
     def add_callbacks(self, jobs: list[Job]) -> None:
-        done = [j for j in jobs if j.status == JobStatus.completed and j.snow_event]
+        done = [
+            j
+            for j in jobs
+            if j.status == JobStatus.completed and j.job_type == JobType.snow
+        ]
         for job in self.rng.sample(done, min(len(done), 12)):
             if not self.budget.take(JobCallback):
                 break
@@ -1222,6 +1314,9 @@ def seed(
             AgreementPriceTier,
             SnowEvent,
             Job,
+            JobSnowDetails,
+            JobExcavationDetails,
+            JobRetainingWallDetails,
             JobItem,
             JobCallback,
             Invoice,

@@ -7,7 +7,15 @@ from sqlalchemy import func, select, text
 from app import storage
 from app.db import SessionLocal, engine
 from app.main import app
-from app.models import Customer, InvoiceItem, Job, JobStatus, Property, PropertyPhoto
+from app.models import (
+    Customer,
+    InvoiceItem,
+    Job,
+    JobStatus,
+    JobType,
+    Property,
+    PropertyPhoto,
+)
 from app.seed import MAX_ROWS, SeedError, seed
 
 from .conftest import ok
@@ -103,6 +111,18 @@ def test_seeded_data_works_through_the_api(api):
             )
         )
     assert unbilled
+    # Every job has a type, and typed jobs carry their own details.
+    jobs = ok(api.get("/jobs", params={"limit": 500}))
+    types = {j["job_type"] for j in jobs}
+    assert "snow" in types and len(types) > 2, types
+    with SessionLocal() as db:
+        for job in db.scalars(select(Job)):
+            assert (job.snow is not None) == (job.job_type == JobType.snow)
+            assert (job.excavation is not None) == (job.job_type == JobType.excavation)
+            assert (job.retaining_wall is not None) == (
+                job.job_type == JobType.retaining_wall
+            )
+
     photo = photos[0]
     r = api.get(f"/photos/{photo.id}/file")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"

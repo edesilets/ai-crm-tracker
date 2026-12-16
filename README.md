@@ -50,7 +50,8 @@ docker compose exec tracking python -m app.seed you@example.com   # asks for you
 
 - The CRM gets customers (60 by default, `--customers 1-100`), contacts, properties,
   quotes, agreements with snowfall-tier prices, the last two winters' snow events, jobs
-  priced from the agreements, callbacks, invoices, payments, activity history, a few
+  of every type (snow, excavation, retaining wall, hardscape, grading, land clearing,
+  hauling) with their type-specific details, priced from the agreements, callbacks, invoices, payments, activity history, a few
   hardscape projects, four staff logins and demo photos. Tracking gets five vehicles,
   a trip for each recent job and GPS positions.
 - **No table gets more than 100 rows.**
