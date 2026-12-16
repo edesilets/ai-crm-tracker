@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select, true
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_db, today
 from ..models import (
@@ -20,6 +20,7 @@ from ..models import (
     JobCallback,
     JobItem,
     JobStatus,
+    JobType,
     Payment,
     Property,
     PropertyStatus,
@@ -433,6 +434,7 @@ class JobHistoryRow(BaseModel):
     customer_name: str
     property_id: int
     property_name: str
+    job_type: JobType
     snow_event_id: int | None
     measured_depth_in: Decimal | None
     total: Decimal
@@ -445,6 +447,7 @@ def job_history(
     customer_id: int | None = None,
     property_id: int | None = None,
     status_: JobStatus | None = Query(None, alias="status"),
+    job_type: JobType | None = None,
     db: Session = Depends(get_db),
 ):
     """Job history with customer and property names, newest first."""
@@ -462,7 +465,10 @@ def job_history(
         .join(Customer, Customer.id == Property.customer_id)
         .where(at_time(job_time))
         .order_by(job_time.desc().nulls_last(), Job.id.desc())
+        .options(selectinload(Job.snow))
     )
+    if job_type is not None:
+        stmt = stmt.where(Job.job_type == job_type)
     if customer_id is not None:
         stmt = stmt.where(Customer.id == customer_id)
     if property_id is not None:
@@ -478,6 +484,7 @@ def job_history(
             customer_name=cust.display_name,
             property_id=prop.id,
             property_name=f"{prop.name} - {prop.street}",
+            job_type=job.job_type,
             snow_event_id=job.snow_event_id,
             measured_depth_in=job.measured_depth_in,
             total=_money(value),

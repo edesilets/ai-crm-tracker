@@ -42,7 +42,10 @@ erDiagram
 
     %% ---------- work ----------
     agreements |o--o{ jobs : "priced by"
-    snow_events |o--o{ jobs : "triggers"
+    jobs ||--o| job_snow_details : "snow type"
+    jobs ||--o| job_excavation_details : "excavation type"
+    jobs ||--o| job_retaining_wall_details : "retaining wall type"
+    snow_events |o--o{ job_snow_details : "storm of"
     jobs ||--o{ job_items : "services performed"
     jobs ||--o{ job_callbacks : "return visits"
     jobs |o--o{ property_photos : "photos of"
@@ -194,13 +197,39 @@ erDiagram
     }
     jobs {
         int id PK
+        string job_type "snow, excavation, retaining_wall, hardscape, ..."
         int property_id FK
         int agreement_id FK "optional"
-        int snow_event_id FK "optional"
         string status "scheduled, in_progress, completed, cancelled"
         datetime scheduled_at
         datetime completed_at
+    }
+    job_snow_details {
+        int job_id PK,FK
+        int snow_event_id FK "optional"
         decimal measured_depth_in
+        int visit_number
+        decimal salt_lbs
+        bool ice_present
+    }
+    job_excavation_details {
+        int job_id PK,FK
+        string dig_safe_ticket
+        decimal length_ft
+        decimal width_ft
+        decimal depth_ft
+        decimal volume_cu_yd
+        string soil_type
+        int haul_off_loads
+    }
+    job_retaining_wall_details {
+        int job_id PK,FK
+        decimal length_ft
+        decimal height_ft
+        string material
+        string block_product
+        int block_count
+        int geogrid_layers
     }
     job_items {
         int id PK
